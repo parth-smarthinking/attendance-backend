@@ -1,0 +1,32 @@
+// =============================================================================
+// Geo-Fenced Attendance Platform: database schema (all phases)
+//
+// Conventions (BRD section 6):
+//   * PK uuid default gen_random_uuid() (audit_logs / location_pings use bigint)
+//   * every timestamp is timestamptz, stored in UTC
+//   * created_at / updated_at on every table (updated_at kept by Prisma @updatedAt)
+//   * business dates (attendance_date, holiday_date, ...) are `date` in Asia/Kolkata
+//   * soft delete only where deleted_at exists (users, sites)
+//   * snake_case in the database, camelCase in TypeScript (@map / @@map)
+//
+// Things Prisma cannot express (PostGIS columns' indexes, CHECKs, partial unique
+// indexes, exclusion constraints, generated columns, append-only triggers,
+// partitioning) live in hand-written SQL inside prisma/migrations. See
+// docs/database.md, section "Constraints enforced in SQL".
+//
+// Phase tags in comments: [P1] core MVP, [P2] workflows, [P3] automation.
+// All phases' tables are created in the baseline migration so no later phase
+// restructures a Phase 1 table; Phase 2/3 tables simply stay empty until used.
+// =============================================================================
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../../src/generated/prisma"
+  moduleFormat = "cjs"
+  // extensionless relative imports so plain `tsc` (CommonJS) can compile it
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}

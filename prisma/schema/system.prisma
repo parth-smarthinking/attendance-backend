@@ -1,0 +1,66 @@
+// -----------------------------------------------------------------------------
+// System: settings, audit log, report exports.
+// -----------------------------------------------------------------------------
+
+/// [P1] BRD 6.14 / 5.2. Key-value settings; defaults are seeded.
+model Setting {
+  key         String   @id @db.VarChar(60)
+  value       Json
+  description String?  @db.VarChar(255)
+  updatedBy   String?  @map("updated_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updater User? @relation(fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@map("settings")
+}
+
+/// [P1] BRD 6.15. Append-only: a trigger rejects UPDATE / DELETE (SQL).
+model AuditLog {
+  id         BigInt    @id @default(autoincrement())
+  /// NULL for system jobs
+  actorId    String?   @map("actor_id") @db.Uuid
+  actorRole  UserRole? @map("actor_role")
+  /// CREATE, UPDATE, DELETE, LOGIN, LOGIN_FAILED, LOGOUT, APPROVE_DEVICE, EDIT_ATTENDANCE, ...
+  action     String    @db.VarChar(40)
+  entityType String    @map("entity_type") @db.VarChar(40)
+  entityId   String?   @map("entity_id") @db.VarChar(64)
+  beforeData Json?     @map("before_data")
+  afterData  Json?     @map("after_data")
+  /// Mandatory for EDIT_ATTENDANCE (CHECK in SQL)
+  reason     String?   @db.VarChar(255)
+  ipAddress  String?   @map("ip_address") @db.Inet
+  userAgent  String?   @map("user_agent") @db.VarChar(255)
+  requestId  String?   @map("request_id") @db.VarChar(64)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt(sort: Desc)])
+  @@index([createdAt(sort: Desc)])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+/// [P1] BRD 6.16
+model ReportExport {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  requestedBy String       @map("requested_by") @db.Uuid
+  reportType  ReportType   @map("report_type")
+  format      ExportFormat
+  filters     Json
+  status      ExportStatus @default(QUEUED)
+  fileKey     String?      @map("file_key") @db.VarChar(255)
+  rowCount    Int?         @map("row_count")
+  error       String?
+  completedAt DateTime?    @map("completed_at") @db.Timestamptz(6)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  requester User @relation(fields: [requestedBy], references: [id], onDelete: Restrict)
+
+  @@index([requestedBy, createdAt(sort: Desc)])
+  @@map("report_exports")
+}

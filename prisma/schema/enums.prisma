@@ -1,0 +1,231 @@
+// ----------------------------------------------------------------------------- 
+// Enums (BRD 6.1, 9.2, 10.2). Values added by later phases are included now and
+// marked; the API rejects them until that phase is switched on.
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  MANAGER
+  EMPLOYEE
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("user_status")
+}
+
+enum DeviceStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVOKED
+
+  @@map("device_status")
+}
+
+enum Platform {
+  ANDROID
+  IOS
+
+  @@map("platform")
+}
+
+enum GeofenceType {
+  CIRCLE
+  POLYGON
+
+  @@map("geofence_type")
+}
+
+enum SiteStatus {
+  ACTIVE
+  INACTIVE
+
+  @@map("site_status")
+}
+
+enum PunchType {
+  CHECK_IN
+  CHECK_OUT
+  BREAK_OUT // [P2]
+  BREAK_IN // [P2]
+
+  @@map("punch_type")
+}
+
+enum PunchSource {
+  MOBILE
+  AUTO
+  MANUAL
+  OFFLINE_SYNC // [P2]
+  REGULARIZATION // [P2]
+
+  @@map("punch_source")
+}
+
+enum PunchReview {
+  NONE
+  SUSPICIOUS
+  VERIFIED
+
+  @@map("punch_review")
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  HALF_DAY
+  ABSENT
+  MISSED_CHECKOUT
+  WEEK_OFF
+  HOLIDAY
+  ON_LEAVE // [P2]
+
+  @@map("attendance_status")
+}
+
+enum BlockReason {
+  LOCATION_OFF
+  PERMISSION_DENIED
+  MOCK_LOCATION
+  STALE_LOCATION
+  LOW_ACCURACY
+  OUTSIDE_GEOFENCE
+  OUTSIDE_SHIFT_WINDOW
+  DEVICE_NOT_APPROVED
+  DEVICE_COMPROMISED
+  ALREADY_CHECKED_IN
+  NOT_CHECKED_IN
+  SELFIE_REQUIRED
+  SELFIE_INVALID
+  OFFLINE_TOO_OLD // [P2]
+  FACE_MISMATCH // [P3]
+  LIVENESS_FAILED // [P3]
+
+  @@map("block_reason")
+}
+
+/// Who detected a blocked attempt. BRD lists varchar(10); an enum is stricter.
+enum AttemptSource {
+  SERVER
+  CLIENT
+
+  @@map("attempt_source")
+}
+
+enum ExportStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+
+  @@map("export_status")
+}
+
+enum ExportFormat {
+  XLSX
+  PDF
+
+  @@map("export_format")
+}
+
+enum ReportType {
+  DAILY
+  MUSTER
+  LATE
+  BLOCKED
+  PUNCH_AUDIT
+  PAYROLL
+  LEAVE_REGISTER // [P2]
+  LEAVE_BALANCE // [P2]
+  REGULARIZATION // [P2]
+  OVERTIME // [P2]
+  ALERTS // [P2]
+
+  @@map("report_type")
+}
+
+// ---- [P2] -------------------------------------------------------------------
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+
+  @@map("request_status")
+}
+
+enum HalfDayPart {
+  FIRST_HALF
+  SECOND_HALF
+
+  @@map("half_day_part")
+}
+
+enum RegType {
+  MISSED_CHECK_IN
+  MISSED_CHECK_OUT
+  WRONG_TIME
+
+  @@map("reg_type")
+}
+
+enum AlertType {
+  MOCK_LOCATION_ATTEMPT
+  DEVICE_COMPROMISED
+  LEFT_SITE
+  LOCATION_OFF_DURING_SHIFT
+  NEW_DEVICE
+  REPEATED_BLOCKS
+
+  @@map("alert_type")
+}
+
+enum AlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  CLOSED
+
+  @@map("alert_status")
+}
+
+enum AlertSeverity {
+  LOW
+  MEDIUM
+  HIGH
+
+  @@map("alert_severity")
+}
+
+enum NotificationChannel {
+  PUSH
+  SMS // [P3]
+  WHATSAPP // [P3]
+
+  @@map("notification_channel")
+}
+
+// ---- [P3] -------------------------------------------------------------------
+
+enum FaceResult {
+  MATCH
+  LOW_CONFIDENCE
+  MISMATCH
+  NOT_CHECKED
+
+  @@map("face_result")
+}
+
+enum FaceProfileStatus {
+  PENDING // reference photos captured, waiting for admin approval
+  ACTIVE
+  RESET
+
+  @@map("face_profile_status")
+}

@@ -1,0 +1,79 @@
+// -----------------------------------------------------------------------------
+// [P3] Automation and integrations: face verification, API clients, webhooks.
+// -----------------------------------------------------------------------------
+
+/// [P3] BRD 10.2. Embedding is AES-256-GCM encrypted by the API before storing.
+model FaceProfile {
+  id                 String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId             String            @unique @map("user_id") @db.Uuid
+  /// encrypted 512-float vector (iv + tag + ciphertext)
+  embedding          Bytes
+  modelVersion       String            @map("model_version") @db.VarChar(20)
+  /// Reference photos; kept only until the enrolment is approved (FACE-05)
+  referencePhotoKeys String[]          @map("reference_photo_keys") @db.VarChar(255)
+  enrolledBy         String?           @map("enrolled_by") @db.Uuid
+  enrolledAt         DateTime          @map("enrolled_at") @db.Timestamptz(6)
+  status             FaceProfileStatus @default(PENDING)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User  @relation("FaceUser", fields: [userId], references: [id], onDelete: Cascade)
+  enroller User? @relation("FaceEnroller", fields: [enrolledBy], references: [id], onDelete: SetNull)
+
+  @@map("face_profiles")
+}
+
+/// [P3] BRD 10.2. Payroll/HRMS API keys (X-Api-Key). Key shown once, stored hashed.
+model ApiClient {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name       String    @db.VarChar(80)
+  /// First 8 chars of the key, to identify it in lists without revealing it
+  keyPrefix  String    @map("key_prefix") @db.VarChar(12)
+  keyHash    String    @unique @map("key_hash") @db.VarChar(128)
+  scopes     String[]
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(6)
+  isActive   Boolean   @default(true) @map("is_active")
+  createdBy  String?   @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@map("api_clients")
+}
+
+/// [P3] BRD 10.2. Outgoing webhooks, HMAC-SHA256 signed.
+/// The signing secret must be recoverable to sign payloads, so it is stored
+/// encrypted (not hashed as the BRD says); see docs/assumptions.md.
+model Webhook {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  url             String   @db.VarChar(500)
+  events          String[]
+  secretEncrypted Bytes    @map("secret_encrypted")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  deliveries WebhookDelivery[]
+
+  @@map("webhooks")
+}
+
+/// [P3] BRD 10.2
+model WebhookDelivery {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  webhookId   String    @map("webhook_id") @db.Uuid
+  event       String    @db.VarChar(40)
+  payload     Json
+  statusCode  Int?      @map("status_code") @db.SmallInt
+  attempts    Int       @default(0) @db.SmallInt
+  lastError   String?   @map("last_error")
+  deliveredAt DateTime? @map("delivered_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  webhook Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId, createdAt(sort: Desc)])
+  @@map("webhook_deliveries")
+}

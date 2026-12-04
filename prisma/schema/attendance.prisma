@@ -1,0 +1,161 @@
+// -----------------------------------------------------------------------------
+// Attendance core: attendance days, punches (accepted) and blocked attempts.
+// -----------------------------------------------------------------------------
+
+/// [P1] BRD 6.11. One row per user per attendance date (business date, IST).
+/// Night shifts belong to the date the shift started (ATT-07).
+model AttendanceDay {
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String           @map("user_id") @db.Uuid
+  attendanceDate   DateTime         @map("attendance_date") @db.Date
+  /// Shift that applied that day (snapshot; later shift edits do not rewrite history)
+  shiftId          String?          @map("shift_id") @db.Uuid
+  shiftStartAt     DateTime?        @map("shift_start_at") @db.Timestamptz(6)
+  shiftEndAt       DateTime?        @map("shift_end_at") @db.Timestamptz(6)
+  checkInPunchId   String?          @unique @map("check_in_punch_id") @db.Uuid
+  checkOutPunchId  String?          @unique @map("check_out_punch_id") @db.Uuid
+  checkInAt        DateTime?        @map("check_in_at") @db.Timestamptz(6)
+  checkOutAt       DateTime?        @map("check_out_at") @db.Timestamptz(6)
+  checkInSiteId    String?          @map("check_in_site_id") @db.Uuid
+  checkOutSiteId   String?          @map("check_out_site_id") @db.Uuid
+  status           AttendanceStatus
+  workedMinutes    Int              @default(0) @map("worked_minutes")
+  lateMinutes      Int              @default(0) @map("late_minutes")
+  earlyExitMinutes Int              @default(0) @map("early_exit_minutes")
+  overtimeMinutes  Int              @default(0) @map("overtime_minutes")
+  isLate           Boolean          @default(false) @map("is_late")
+  isEarlyExit      Boolean          @default(false) @map("is_early_exit")
+  isAutoCheckout   Boolean          @default(false) @map("is_auto_checkout")
+  isManuallyEdited Boolean          @default(false) @map("is_manually_edited")
+  workedOnOffDay   Boolean          @default(false) @map("worked_on_off_day")
+  /// Set by the 00:30 daily-close job; an open day can still change status.
+  isFinalized      Boolean          @default(false) @map("is_finalized")
+  remarks          String?          @db.VarChar(255)
+
+  // [P2] column additions (BRD 9.2)
+  breakMinutes            Int     @default(0) @map("break_minutes")
+  leaveRequestId          String? @map("leave_request_id") @db.Uuid
+  approvedOvertimeMinutes Int     @default(0) @map("approved_overtime_minutes")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  shift         Shift?        @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  checkInPunch  Punch?        @relation("DayCheckInPunch", fields: [checkInPunchId], references: [id], onDelete: SetNull)
+  checkOutPunch Punch?        @relation("DayCheckOutPunch", fields: [checkOutPunchId], references: [id], onDelete: SetNull)
+  checkInSite   Site?         @relation("DayCheckInSite", fields: [checkInSiteId], references: [id], onDelete: SetNull)
+  checkOutSite  Site?         @relation("DayCheckOutSite", fields: [checkOutSiteId], references: [id], onDelete: SetNull)
+  leaveRequest  LeaveRequest? @relation(fields: [leaveRequestId], references: [id], onDelete: SetNull)
+
+  punches         Punch[]                 @relation("PunchDay")
+  regularizations RegularizationRequest[]
+  overtimeRequest OvertimeRequest?
+  locationPings   LocationPing[]
+
+  @@unique([userId, attendanceDate])
+  @@index([attendanceDate, status])
+  @@index([userId, attendanceDate(sort: Desc)])
+  @@map("attendance_days")
+}
+
+/// [P1] BRD 6.12. Every accepted punch. Append-only in spirit: only review
+/// fields and selfie retention fields are ever updated (trigger in SQL).
+model Punch {
+  id                String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String                                 @map("user_id") @db.Uuid
+  attendanceDayId   String                                 @map("attendance_day_id") @db.Uuid
+  punchType         PunchType                              @map("punch_type")
+  source            PunchSource                            @default(MOBILE)
+  /// Authoritative time (server clock, or location_time for OFFLINE_SYNC)
+  serverTime        DateTime                               @default(now()) @map("server_time") @db.Timestamptz(6)
+  deviceTime        DateTime?                              @map("device_time") @db.Timestamptz(6)
+  locationTime      DateTime?                              @map("location_time") @db.Timestamptz(6)
+  /// NULL only for AUTO / MANUAL / REGULARIZATION
+  location          Unsupported("geography(Point, 4326)")?
+  latitude          Decimal?                               @db.Decimal(9, 6)
+  longitude         Decimal?                               @db.Decimal(9, 6)
+  accuracyM         Decimal?                               @map("accuracy_m") @db.Decimal(7, 2)
+  altitudeM         Decimal?                               @map("altitude_m") @db.Decimal(8, 2)
+  provider          String?                                @db.VarChar(30)
+  siteId            String?                                @map("site_id") @db.Uuid
+  distanceFromSiteM Decimal?                               @map("distance_from_site_m") @db.Decimal(8, 2)
+  deviceId          String?                                @map("device_id") @db.Uuid
+  isMocked          Boolean                                @default(false) @map("is_mocked")
+  selfieKey         String?                                @map("selfie_key") @db.VarChar(255)
+  selfieDeletedAt   DateTime?                              @map("selfie_deleted_at") @db.Timestamptz(6)
+  timeMismatch      Boolean                                @default(false) @map("time_mismatch")
+  idempotencyKey    String?                                @unique @map("idempotency_key") @db.Uuid
+  reviewStatus      PunchReview                            @default(NONE) @map("review_status")
+  reviewedBy        String?                                @map("reviewed_by") @db.Uuid
+  reviewedAt        DateTime?                              @map("reviewed_at") @db.Timestamptz(6)
+  reviewRemark      String?                                @map("review_remark") @db.VarChar(255)
+  /// self, or the admin for MANUAL, or NULL for AUTO (system job)
+  createdBy         String?                                @map("created_by") @db.Uuid
+  ipAddress         String?                                @map("ip_address") @db.Inet
+  appVersion        String?                                @map("app_version") @db.VarChar(20)
+
+  // [P2]
+  isOffline Boolean   @default(false) @map("is_offline")
+  syncedAt  DateTime? @map("synced_at") @db.Timestamptz(6)
+
+  // [P3] face verification
+  faceScore     Decimal?    @map("face_score") @db.Decimal(4, 3)
+  livenessScore Decimal?    @map("liveness_score") @db.Decimal(4, 3)
+  faceResult    FaceResult? @map("face_result")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User          @relation("PunchUser", fields: [userId], references: [id], onDelete: Restrict)
+  attendanceDay AttendanceDay @relation("PunchDay", fields: [attendanceDayId], references: [id], onDelete: Restrict)
+  site          Site?         @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  device        Device?       @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+  reviewer      User?         @relation("PunchReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  creator       User?         @relation("PunchCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  checkInOf  AttendanceDay? @relation("DayCheckInPunch")
+  checkOutOf AttendanceDay? @relation("DayCheckOutPunch")
+
+  @@index([userId, serverTime(sort: Desc)])
+  @@index([siteId, serverTime])
+  @@index([attendanceDayId])
+  @@index([serverTime])
+  @@index([location], map: "punches_location_gist", type: Gist)
+  @@map("punches")
+}
+
+/// [P1] BRD 6.13. Every rejected punch, server-detected or client-reported.
+model BlockedAttempt {
+  id                String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String                                 @map("user_id") @db.Uuid
+  attemptType       PunchType                              @map("attempt_type")
+  reason            BlockReason
+  serverTime        DateTime                               @default(now()) @map("server_time") @db.Timestamptz(6)
+  deviceTime        DateTime?                              @map("device_time") @db.Timestamptz(6)
+  location          Unsupported("geography(Point, 4326)")?
+  latitude          Decimal?                               @db.Decimal(9, 6)
+  longitude         Decimal?                               @db.Decimal(9, 6)
+  accuracyM         Decimal?                               @map("accuracy_m") @db.Decimal(7, 2)
+  nearestSiteId     String?                                @map("nearest_site_id") @db.Uuid
+  distanceFromSiteM Decimal?                               @map("distance_from_site_m") @db.Decimal(10, 2)
+  /// Raw X-Device-Id; the device may be unknown
+  deviceUid         String?                                @map("device_uid") @db.VarChar(128)
+  deviceId          String?                                @map("device_id") @db.Uuid
+  isMocked          Boolean?                               @map("is_mocked")
+  isRooted          Boolean?                               @map("is_rooted")
+  source            AttemptSource
+  details           Json?
+  ipAddress         String?                                @map("ip_address") @db.Inet
+  createdAt         DateTime                               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user        User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  nearestSite Site?   @relation(fields: [nearestSiteId], references: [id], onDelete: SetNull)
+  device      Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([serverTime(sort: Desc)])
+  @@index([userId, serverTime(sort: Desc)])
+  @@index([reason])
+  @@map("blocked_attempts")
+}

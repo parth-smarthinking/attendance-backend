@@ -1,0 +1,125 @@
+// -----------------------------------------------------------------------------
+// Where and when people work: sites + geofences, shifts, holidays.
+// -----------------------------------------------------------------------------
+
+/// [P1] BRD 6.6. Geometry columns are PostGIS geography (SRID 4326) and are
+/// read/written with raw SQL (Prisma has no PostGIS types). GIST indexes and the
+/// CIRCLE/POLYGON CHECK constraints are created in SQL.
+model Site {
+  id           String                                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code         String                                  @unique @db.VarChar(20)
+  name         String                                  @db.VarChar(120)
+  address      String?
+  geofenceType GeofenceType                            @map("geofence_type")
+  /// CIRCLE: centre. POLYGON: centroid (kept in sync by the API).
+  center       Unsupported("geography(Point, 4326)")
+  /// CIRCLE only, 20-2000 m
+  radiusM      Int?                                    @map("radius_m")
+  /// POLYGON only, 3-50 points, must be ST_IsValid
+  boundary     Unsupported("geography(Polygon, 4326)")?
+  maxAccuracyM Int?                                    @map("max_accuracy_m")
+  allowedFrom  DateTime?                               @map("allowed_from") @db.Time(0)
+  allowedTo    DateTime?                               @map("allowed_to") @db.Time(0)
+  timezone     String                                  @default("Asia/Kolkata") @db.VarChar(40)
+  status       SiteStatus                              @default(ACTIVE)
+  deletedAt    DateTime?                               @map("deleted_at") @db.Timestamptz(6)
+  createdAt    DateTime                                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime                                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userSites       UserSite[]
+  holidays        Holiday[]
+  punches         Punch[]
+  blockedAttempts BlockedAttempt[]
+  checkInDays     AttendanceDay[]         @relation("DayCheckInSite")
+  checkOutDays    AttendanceDay[]         @relation("DayCheckOutSite")
+  regularizations RegularizationRequest[]
+  locationPings   LocationPing[]
+  alerts          Alert[]
+
+  @@index([status])
+  @@index([center], map: "sites_center_gist", type: Gist)
+  @@index([boundary], map: "sites_boundary_gist", type: Gist)
+  @@map("sites")
+}
+
+/// [P1] BRD 6.7. "One primary site per user" is a partial unique index in SQL.
+model UserSite {
+  userId     String   @map("user_id") @db.Uuid
+  siteId     String   @map("site_id") @db.Uuid
+  isPrimary  Boolean  @default(false) @map("is_primary")
+  assignedBy String?  @map("assigned_by") @db.Uuid
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User  @relation("UserSiteUser", fields: [userId], references: [id], onDelete: Cascade)
+  site     Site  @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  assigner User? @relation("UserSiteAssigner", fields: [assignedBy], references: [id], onDelete: SetNull)
+
+  @@id([userId, siteId])
+  @@index([siteId])
+  @@map("user_sites")
+}
+
+/// [P1] BRD 6.8
+model Shift {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String   @unique @db.VarChar(60)
+  startTime       DateTime @map("start_time") @db.Time(0)
+  endTime         DateTime @map("end_time") @db.Time(0)
+  /// true when end_time < start_time (crosses midnight). CHECK in SQL.
+  isNightShift    Boolean  @default(false) @map("is_night_shift")
+  graceMin        Int      @default(10) @map("grace_min") @db.SmallInt
+  halfDayMin      Int      @default(240) @map("half_day_min") @db.SmallInt
+  fullDayMin      Int      @default(480) @map("full_day_min") @db.SmallInt
+  /// NULL = use global setting early_checkin_min
+  earlyCheckinMin Int?     @map("early_checkin_min") @db.SmallInt
+  /// 0 = Sunday ... 6 = Saturday
+  weekOffDays     Int[]    @default(dbgenerated("ARRAY[(0)::smallint]")) @map("week_off_days") @db.SmallInt
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userShifts     UserShift[]
+  attendanceDays AttendanceDay[]
+
+  @@map("shifts")
+}
+
+/// [P1] BRD 6.9. No overlapping ranges per user: EXCLUDE USING gist in SQL.
+model UserShift {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String    @map("user_id") @db.Uuid
+  shiftId         String    @map("shift_id") @db.Uuid
+  effectiveFrom   DateTime  @map("effective_from") @db.Date
+  /// NULL = current (open-ended). Inclusive end date.
+  effectiveTo     DateTime? @map("effective_to") @db.Date
+  weekOffOverride Int[]     @map("week_off_override") @db.SmallInt
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shift Shift @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([userId, effectiveFrom(sort: Desc)])
+  @@index([shiftId])
+  @@map("user_shifts")
+}
+
+/// [P1] BRD 6.10. UNIQUE(holiday_date, site_id) is NULLS NOT DISTINCT (SQL), so
+/// two "all sites" holidays on the same date are also rejected.
+model Holiday {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  holidayDate DateTime @map("holiday_date") @db.Date
+  name        String   @db.VarChar(100)
+  /// NULL = all sites
+  siteId      String?  @map("site_id") @db.Uuid
+  isOptional  Boolean  @default(false) @map("is_optional")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  site Site? @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@unique([holidayDate, siteId])
+  @@map("holidays")
+}

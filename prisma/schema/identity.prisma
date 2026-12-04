@@ -1,0 +1,172 @@
+// -----------------------------------------------------------------------------
+// Identity and access: departments, users, devices, refresh tokens, consents.
+// OTPs, OTP locks and rate-limit counters live only in Redis (BRD 6.4).
+// -----------------------------------------------------------------------------
+
+/// [P1] BRD 6.2
+model Department {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @unique @db.VarChar(100)
+  code      String   @unique @db.VarChar(20)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users User[]
+
+  @@map("departments")
+}
+
+/// [P1] BRD 6.3. One table for every person: employees, managers and admins.
+model User {
+  id                  String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employeeCode        String     @unique @map("employee_code") @db.VarChar(30)
+  fullName            String     @map("full_name") @db.VarChar(120)
+  /// E.164, e.g. +919876543210
+  phone               String     @unique @db.VarChar(15)
+  /// Required for SUPER_ADMIN / ADMIN / MANAGER (enforced by CHECK in SQL)
+  email               String?    @unique @db.VarChar(150)
+  /// bcrypt (cost 12); only for web roles
+  passwordHash        String?    @map("password_hash") @db.VarChar(100)
+  role                UserRole   @default(EMPLOYEE)
+  status              UserStatus @default(ACTIVE)
+  departmentId        String?    @map("department_id") @db.Uuid
+  managerId           String?    @map("manager_id") @db.Uuid
+  designation         String?    @db.VarChar(80)
+  dateOfJoining       DateTime?  @map("date_of_joining") @db.Date
+  profilePhotoKey     String?    @map("profile_photo_key") @db.VarChar(255)
+  isAttendanceTracked Boolean    @default(true) @map("is_attendance_tracked")
+  /// Admin web: second factor by SMS OTP (AUTH-06 "optional")
+  mfaEnabled          Boolean    @default(false) @map("mfa_enabled")
+  /// Bumped on deactivate / password change; access tokens carry it, so
+  /// already-issued 15-minute access tokens stop working immediately (AUTH-07).
+  tokenVersion        Int        @default(0) @map("token_version")
+  passwordChangedAt   DateTime?  @map("password_changed_at") @db.Timestamptz(6)
+  lastLoginAt         DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  deletedAt           DateTime?  @map("deleted_at") @db.Timestamptz(6)
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  manager    User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports    User[]      @relation("UserManager")
+
+  refreshTokens  RefreshToken[]
+  devices        Device[]       @relation("DeviceOwner")
+  approvedDevices Device[]      @relation("DeviceApprover")
+  consents       UserConsent[]
+  siteAssignments UserSite[]    @relation("UserSiteUser")
+  siteAssignmentsMade UserSite[] @relation("UserSiteAssigner")
+  shiftAssignments UserShift[]
+  attendanceDays AttendanceDay[]
+  punches        Punch[]        @relation("PunchUser")
+  punchesCreated Punch[]        @relation("PunchCreator")
+  punchesReviewed Punch[]       @relation("PunchReviewer")
+  blockedAttempts BlockedAttempt[]
+  settingsUpdated Setting[]
+  auditLogs      AuditLog[]
+  reportExports  ReportExport[]
+
+  // [P2]
+  leaveBalances          LeaveBalance[]
+  leaveRequests          LeaveRequest[]          @relation("LeaveRequester")
+  leaveApprovals         LeaveRequest[]          @relation("LeaveApprover")
+  regularizations        RegularizationRequest[] @relation("RegRequester")
+  regularizationApprovals RegularizationRequest[] @relation("RegApprover")
+  overtimeRequests       OvertimeRequest[]       @relation("OtRequester")
+  overtimeApprovals      OvertimeRequest[]       @relation("OtApprover")
+  locationPings          LocationPing[]
+  alerts                 Alert[]                 @relation("AlertUser")
+  alertsAcknowledged     Alert[]                 @relation("AlertAcker")
+  notifications          Notification[]
+
+  // [P3]
+  faceProfile         FaceProfile? @relation("FaceUser")
+  faceProfilesEnrolled FaceProfile[] @relation("FaceEnroller")
+  apiClientsCreated   ApiClient[]
+
+  @@index([managerId])
+  @@index([departmentId])
+  @@index([status])
+  @@index([role])
+  @@map("users")
+}
+
+/// [P1] BRD 6.4. Opaque refresh tokens, stored as SHA-256 only, rotated on use.
+model RefreshToken {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  /// SHA-256 hex of the opaque token
+  tokenHash    String    @unique @map("token_hash") @db.VarChar(128)
+  /// All tokens descended from one login share a family. Re-use of a rotated
+  /// token revokes the whole family (theft detection). Not in BRD; see docs.
+  familyId     String    @map("family_id") @db.Uuid
+  /// NULL for web sessions
+  deviceId     String?   @map("device_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  replacedById String?   @unique @map("replaced_by_id") @db.Uuid
+  ipAddress    String?   @map("ip_address") @db.Inet
+  userAgent    String?   @map("user_agent") @db.VarChar(255)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device     Device?       @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  replacedBy RefreshToken? @relation("TokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken? @relation("TokenRotation")
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// [P1] BRD 6.5. Partial unique index "one APPROVED device per user" is in SQL.
+model Device {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  /// Android ID / iOS identifierForVendor; sent on every request as X-Device-Id
+  deviceUid   String       @map("device_uid") @db.VarChar(128)
+  platform    Platform
+  model       String?      @db.VarChar(100)
+  osVersion   String?      @map("os_version") @db.VarChar(30)
+  appVersion  String?      @map("app_version") @db.VarChar(20)
+  pushToken   String?      @map("push_token") @db.VarChar(255)
+  isRooted    Boolean      @default(false) @map("is_rooted")
+  isEmulator  Boolean      @default(false) @map("is_emulator")
+  status      DeviceStatus @default(PENDING)
+  approvedBy  String?      @map("approved_by") @db.Uuid
+  approvedAt  DateTime?    @map("approved_at") @db.Timestamptz(6)
+  remark      String?      @db.VarChar(255)
+  lastSeenAt  DateTime?    @map("last_seen_at") @db.Timestamptz(6)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User             @relation("DeviceOwner", fields: [userId], references: [id], onDelete: Restrict)
+  approver      User?            @relation("DeviceApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+  refreshTokens RefreshToken[]
+  punches       Punch[]
+  blockedAttempts BlockedAttempt[]
+
+  @@unique([userId, deviceUid])
+  @@index([status])
+  @@index([deviceUid])
+  @@map("devices")
+}
+
+/// [P1] NFR-07 consent screen at first login. Not a BRD table; see docs/assumptions.md.
+model UserConsent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  policyVersion String   @map("policy_version") @db.VarChar(20)
+  acceptedAt    DateTime @default(now()) @map("accepted_at") @db.Timestamptz(6)
+  ipAddress     String?  @map("ip_address") @db.Inet
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, policyVersion])
+  @@map("user_consents")
+}
