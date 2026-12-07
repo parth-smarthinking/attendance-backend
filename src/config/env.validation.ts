@@ -34,6 +34,7 @@ export const envSchema = z
     SMS_PROVIDER: z.enum(['console', 'msg91', 'twilio']).default('console'),
     MSG91_AUTH_KEY: z.string().optional(),
     MSG91_OTP_TEMPLATE_ID: z.string().optional(),
+    MSG91_OTP_VARIABLE: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9_]*$/).refine((key) => key.toLowerCase() !== 'mobiles').default('otp'),
     TWILIO_ACCOUNT_SID: z.string().optional(),
     TWILIO_AUTH_TOKEN: z.string().optional(),
     TWILIO_FROM_NUMBER: z.string().optional(),
@@ -44,6 +45,13 @@ export const envSchema = z
     MINIO_ACCESS_KEY: z.string().default('minioadmin'),
     MINIO_SECRET_KEY: z.string().default('minioadmin'),
     MINIO_BUCKET: z.string().default('attendance'),
+    /** host[:port] browsers use to reach MinIO through nginx; presigned URLs are signed for it. Empty = MINIO_ENDPOINT:MINIO_PORT. */
+    MINIO_PUBLIC_ENDPOINT: z.string().optional().transform((v) => v || undefined),
+    MINIO_PUBLIC_USE_SSL: z.union([bool, z.literal("").transform(() => undefined)]).optional(),
+
+    /** console = log the push (development), expo = Expo push service */
+    EXPO_ACCESS_TOKEN: z.string().optional().transform((v) => v || undefined),
+    PUSH_PROVIDER: z.enum(['console', 'expo']).default('console'),
   })
   .superRefine((env, ctx) => {
     const hasPriv = env.JWT_PRIVATE_KEY_PATH || env.JWT_PRIVATE_KEY_B64;
@@ -54,6 +62,11 @@ export const envSchema = z
         message: 'Set JWT_PRIVATE_KEY_PATH/JWT_PUBLIC_KEY_PATH (or the *_B64 variants)',
         path: ['JWT_PRIVATE_KEY_PATH'],
       });
+    }
+    if (env.SMS_PROVIDER === 'msg91') {
+      for (const key of ['MSG91_AUTH_KEY', 'MSG91_OTP_TEMPLATE_ID'] as const) {
+        if (!env[key]?.trim()) ctx.addIssue({ code: 'custom', message: 'Required for MSG91', path: [key] });
+      }
     }
     if (env.NODE_ENV === 'production' && env.SMS_PROVIDER === 'console') {
       ctx.addIssue({

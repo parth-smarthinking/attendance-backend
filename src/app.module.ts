@@ -1,26 +1,44 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { AccessScopeModule } from './common/access/access-scope.service';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
+import { UserThrottlerGuard } from './common/guards/user-throttler.guard';
 import { genRequestId } from './common/middleware/request-id';
 import { validateEnv } from './config/env.validation';
 import { PrismaModule } from './infra/prisma/prisma.module';
+import { PushModule } from './infra/push/push.module';
+import { QueueModule } from './infra/queue/queue.module';
 import { RedisModule } from './infra/redis/redis.module';
 import { SmsModule } from './infra/sms/sms.module';
+import { StorageModule } from './infra/storage/storage.module';
+import { AttendanceModule } from './modules/attendance/attendance.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { DepartmentsModule } from './modules/departments/departments.module';
+import { DevicesModule } from './modules/devices/devices.module';
+import { FilesModule } from './modules/files/files.module';
 import { HealthModule } from './modules/health/health.module';
+import { HolidaysModule } from './modules/holidays/holidays.module';
+import { RegularizationModule } from './modules/regularization/regularization.module';
+import { OvertimeModule } from './modules/overtime/overtime.module';
+import { LeaveModule } from './modules/leave/leave.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { SettingsModule } from './modules/settings/settings.module';
+import { ShiftsModule } from './modules/shifts/shifts.module';
+import { SitesModule } from './modules/sites/sites.module';
+import { UsersModule } from './modules/users/users.module';
 
 /**
  * Root module of the monolith. Feature modules are added here as they are
  * built (see docs/architecture.md for the full module map by phase).
  *
- * Guard order (global): Throttler -> JwtAuth -> Roles. Route-level guards
+ * Guard order (global): JwtAuth -> Roles -> Throttler (per user). Route-level guards
  * (e.g. ApprovedDeviceGuard) run after these.
  */
 @Module({
@@ -56,20 +74,38 @@ import { SettingsModule } from './modules/settings/settings.module';
     PrismaModule,
     RedisModule,
     SmsModule,
+    StorageModule,
+    QueueModule,
+    PushModule,
+    AccessScopeModule,
 
     // cross-cutting domain services
     SettingsModule,
     AuditModule,
 
-    // Phase 1 features built so far
+    // Phase 1 features
     AuthModule,
     HealthModule,
+    DepartmentsModule,
+    ShiftsModule,
+    HolidaysModule,
+    SitesModule,
+    UsersModule,
+    DevicesModule,
+    FilesModule,
+    AttendanceModule,
+    DashboardModule,
+    ReportsModule,
+    LeaveModule,
+    RegularizationModule,
+    OvertimeModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Order matters: authenticate first so the throttler can limit per user (BRD 7.1).
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: UserThrottlerGuard },
   ],
 })
 export class AppModule {}

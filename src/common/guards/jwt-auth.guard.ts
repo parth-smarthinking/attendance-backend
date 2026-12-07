@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { AppException } from '../errors/app.exception';
@@ -6,6 +6,11 @@ import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { TokenService } from '../../modules/auth/token.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import type { AuthUser } from '../types/auth-user';
+
+const VALIDATE_DEVICE_IN_HANDLER = Symbol('validate-device-in-handler');
+
+/** A punch must record device failures through the same path as other business rejections. */
+export const ValidateDeviceInHandler = () => SetMetadata(VALIDATE_DEVICE_IN_HANDLER, true);
 
 /**
  * Global guard. Checks, in this order (BRD 5.1 step 1, AUTH-07, DEV-07):
@@ -48,7 +53,7 @@ export class JwtAuthGuard implements CanActivate {
       throw new AppException('USER_INACTIVE', 'Your account is deactivated');
     }
 
-    if (claims.did) {
+    if (claims.did && !this.reflector.get(VALIDATE_DEVICE_IN_HANDLER, context.getHandler())) {
       const device = await this.prisma.device.findUnique({
         where: { id: claims.did },
         select: { deviceUid: true },

@@ -8,3 +8,7 @@ export const ROLES_KEY = 'roles';
  * AccessScopeService, not here.
  */
 export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
+
+/** Common role sets from the BRD 3 permission matrix. */
+export const ADMIN_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN'];
+export const WEB_ROLES_ALL: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];

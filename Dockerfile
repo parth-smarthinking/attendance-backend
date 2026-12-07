@@ -7,12 +7,12 @@ RUN apt-get update \
  && apt-get clean
 COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
-RUN npm ci
+RUN DATABASE_URL=postgresql://build:build@localhost:5432/build npm ci
 
 FROM deps AS build
 COPY tsconfig*.json nest-cli.json ./
 COPY src ./src
-RUN npx prisma generate && npm run build && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev --ignore-scripts
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production TZ=UTC

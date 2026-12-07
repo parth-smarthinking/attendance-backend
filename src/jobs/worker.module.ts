@@ -1,20 +1,27 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { LoggerModule } from 'nestjs-pino';
+import { AccessScopeModule } from '../common/access/access-scope.service';
 import { validateEnv } from '../config/env.validation';
 import { PrismaModule } from '../infra/prisma/prisma.module';
+import { PushModule } from '../infra/push/push.module';
+import { QueueModule } from '../infra/queue/queue.module';
 import { RedisModule } from '../infra/redis/redis.module';
+import { StorageModule } from '../infra/storage/storage.module';
+import { AttendanceCoreModule } from '../modules/attendance/core/attendance-core.module';
 import { AuditModule } from '../modules/audit/audit.module';
+import { ReportsCoreModule } from '../modules/reports/reports-core.module';
 import { SettingsModule } from '../modules/settings/settings.module';
+import { MaintenanceService } from './maintenance.service';
+import { AttendanceProcessor, MaintenanceProcessor, ReportsProcessor } from './processors';
+import { SchedulerService } from './scheduler.service';
 
 /**
- * Background worker process (BRD 7.9, container "worker"). Same codebase and
- * domain services as the API, no HTTP. BullMQ processors and repeatable jobs
- * are registered here as they are built:
+ * Background worker process (BRD 7.9, container "worker"). Same codebase and domain services as
+ * the API, no HTTP.
  *
- *   [P1] auto-checkout (5 min), daily-close (00:30), shift-reminder (5 min),
- *        missed-checkout-reminder (5 min), selfie-cleanup (02:00),
- *        report-export (on demand), refresh-token-cleanup (daily)
+ *   [P1] auto-checkout (5 min), daily-close (00:30), shift-reminder (5 min), missed-checkout-reminder (5 min),
+ *        selfie-cleanup (02:00), refresh-token-cleanup (03:30), report-export (on demand)
  *   [P2] ping-evaluation (LEFT_SITE), alert fan-out, location-ping partitions
  *        (daily: ensure_location_ping_partitions + drop > 90 days)
  *   [P3] face-verify, webhook-delivery (3 retries), hrms-sync (nightly)
@@ -27,8 +34,15 @@ import { SettingsModule } from '../modules/settings/settings.module';
     LoggerModule.forRoot({ pinoHttp: { customProps: () => ({ service: 'worker' }) } }),
     PrismaModule,
     RedisModule,
+    StorageModule,
+    QueueModule,
+    PushModule,
     SettingsModule,
     AuditModule,
+    AccessScopeModule,
+    AttendanceCoreModule,
+    ReportsCoreModule,
   ],
+  providers: [MaintenanceService, AttendanceProcessor, ReportsProcessor, MaintenanceProcessor, SchedulerService],
 })
 export class WorkerModule {}

@@ -141,3 +141,9 @@ forget it (acceptance test: "Manager sees only their team on all lists").
 - One API process is enough; if needed, run 2 `api` replicas behind nginx. The
   only in-process state is the 30-second settings cache and the throttler
   counters (move throttler storage to Redis before running replicas).
+
+## Phase 1 modules and guard order
+
+Implemented modules: departments, shifts, holidays, sites, users, devices, settings, audit, files, attendance (punch, status engine, me, admin), dashboard, reports. Background jobs live in `src/jobs` and run in the separate worker process (`dist/worker.js`).
+
+Global guards run in this order: `JwtAuthGuard` -> `RolesGuard` -> `UserThrottlerGuard` (per user, so it needs the authenticated user). Manager team scoping is applied in `AccessScopeService`.

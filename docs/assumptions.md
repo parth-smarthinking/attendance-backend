@@ -51,3 +51,12 @@ yes/no from the project owner.
 - SMS provider: MSG91 (DLT template) or Twilio? MSG91 is wired but the template variables are unconfirmed; Twilio is not built.
 - Selfie retention 90 days, grace 10 min, half/full day 4 h / 8 h: these are seeded defaults, all changeable in settings.
 - Week-off pattern (alternate Saturdays?): the schema supports fixed weekdays per shift and per-user overrides. **Alternate / Nth-Saturday patterns are not supported yet**; if needed, add a `week_off_rules` table before Phase 1 shift work. **Confirm.**
+
+## Phase 1 implementation notes
+
+- **A-23 Consent:** `POST /auth/consent` records acceptance of the current `privacy_policy_version` (idempotent, one row per user and version); `GET /auth/me` reports it.
+- **A-24 Out-of-scope records return 404**, not 403, so managers cannot probe other teams' ids.
+- **A-25 Night shifts belong to their start date**; shift snapshots are stored on `attendance_days` so later shift edits never rewrite history.
+- **A-26 Reports export inline up to 5000 rows**, larger ones are queued and delivered as a signed MinIO URL.
+- **A-27 MinIO has two endpoints:** `MINIO_ENDPOINT` (internal) and `MINIO_PUBLIC_ENDPOINT` (used for presigned URLs handed to clients).
+- **A-28 `is_attendance_tracked` defaults to true for EMPLOYEE and MANAGER, false for ADMIN and SUPER_ADMIN**; set it explicitly to track an admin.

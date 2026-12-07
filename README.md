@@ -11,9 +11,11 @@ NestJS 12 · Prisma 7 · PostgreSQL 16 + PostGIS 3 · Redis 7 · BullMQ · MinIO
 | Area | State |
 |------|-------|
 | Folder structure (modular monolith) | done, see [docs/architecture.md](docs/architecture.md) |
-| Database: all 3 phases, 28 tables, constraints | done, see [docs/database.md](docs/database.md) |
+| Database, effective-dated shifts, and punch retry records | done, see [docs/database.md](docs/database.md) |
 | Auth: OTP login, device binding, RS256 JWT, refresh rotation, web login + optional OTP | done, see [docs/auth.md](docs/auth.md) |
-| Feature APIs (users, sites, shifts, punches, reports, ...) | next step; each planned module has a README in `src/modules/*` |
+| Phase 1 APIs (BRD 7): departments, shifts, holidays, sites, users + CSV import, devices, settings, audit, files, punches (5.1), status engine (5.3), mobile + admin attendance, dashboard, reports + XLSX/PDF export, scheduled jobs (7.9) | API and worker implemented. See tests and deployment below. |
+| Phase 2 / 3 modules (leave, regularization, overtime, tracking, face, ...) | planned; each has a README in `src/modules/*` |
+| Nightly PostgreSQL and MinIO backup | `scripts/db-backup.sh` and `scripts/db-restore.sh` |
 | Decisions where the BRD is silent | [docs/assumptions.md](docs/assumptions.md) |
 
 ## Run locally
@@ -21,8 +23,8 @@ NestJS 12 · Prisma 7 · PostgreSQL 16 + PostGIS 3 · Redis 7 · BullMQ · MinIO
 Requirements: Node.js 22, Docker (or a local Postgres 16 + PostGIS and Redis 7).
 
 ```bash
-npm install                       # also generates the Prisma client
 cp .env.example .env              # then edit secrets
+npm ci                            # also generates the Prisma client
 npm run keys:generate             # RS256 key pair into ./secrets
 docker compose up -d postgres redis minio
 npm run db:migrate                # apply migrations
@@ -36,12 +38,12 @@ With `SMS_PROVIDER=console` the OTP is printed in the API log.
 
 ```bash
 npm test                          # unit tests
-TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/attendance_test npm run test:e2e
-                                  # drops + recreates that DB, runs auth e2e
+TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/attendance_test \
+TEST_REDIS_URL=redis://localhost:6379/15 npm run test:e2e
 npm run test:db                   # DB constraint checks (inside a rolled-back transaction)
 ```
 
-Current results: 6 unit, 16 e2e and 26 database checks pass.
+The e2e suite recreates the test database, flushes the named Redis database, and uses the separate MinIO bucket in `MINIO_TEST_BUCKET`. Use disposable data for all three. The suite covers the 300-punch local workload with real PostgreSQL, Redis and MinIO. Run the mobile 4G measurement separately.
 
 ## Scripts
 
@@ -59,3 +61,44 @@ Current results: 6 unit, 16 e2e and 26 database checks pass.
 - Success: `{ "data": ... }`; lists: `{ "data": [...], "meta": { "page", "limit", "total" } }`.
 - Errors: `{ "error": { "code", "message", "details" } }` with the codes in BRD 5.4 (`src/common/errors/error-codes.ts`).
 - Mobile sends `Authorization`, `X-Device-Id`, `X-App-Version`. Every response has `X-Request-Id`.
+
+
+## Phase 1 client contracts
+
+- `GET /api/v1/auth/mobile-config` provides the minimum app version and the privacy policy URL and version before login. Configure `privacy_policy_url` in system settings before rollout.
+- `POST /api/v1/auth/consent` records acceptance of the current version. Outdated mobile app versions receive HTTP 426 with `APP_UPDATE_REQUIRED`.
+- Each check-in or check-out needs a new UUID. Retrying the same request with the same session and device replays the original result for two minutes, including business rejections.
+- `POST /api/v1/users/import/validate` takes the same multipart file as `POST /api/v1/users/import` and returns the first 20 rows and validation results without saving.
+- Append `/export` to the Today board, attendance, punches, blocked attempts, users, devices, sites, shifts, holidays, departments, or audit list path for filtered XLSX. The existing report export endpoints also support PDF and queue reports over 5,000 rows.
+- Shift rule changes apply on the next business date. For the week-off override, `null` inherits the shift weekdays and `[]` means the user has no day off in that weekly pattern.
+
+## On-premises deployment
+
+Set `ATTENDANCE_DOMAIN` and `MINIO_PUBLIC_ENDPOINT` to the HTTPS host. Nginx serves the API at `/api/` and signed MinIO files at the bucket prefix. Set the production MSG91 credentials and DLT template. Set `MSG91_OTP_VARIABLE` to the case-sensitive placeholder from the template. Set `PUSH_PROVIDER=expo` and `EXPO_ACCESS_TOKEN` if your Expo project requires authenticated push. For mounted JWT keys, give the container's `node` user read access without exposing the private key to other users, or supply both base64 key variables through the deployment secret store.
+
+Provision the certificate and renewal on the host and mount its Certbot webroot as `ACME_WEBROOT`. Use a separate Compose project, env file and host ports for staging. Set `ATTENDANCE_LOG_DRIVER=local` for a staging host without journald. On production Ubuntu use journald with persistent storage and a 30-day retention policy. Point Uptime Kuma to the API health route and alert when the JSON status is degraded. Restart the worker after changing the system timezone so its recurring schedules pick it up.
+
+```bash
+docker compose --profile prod build
+docker compose --profile prod run --rm api npx prisma migrate deploy
+docker compose --profile prod run --rm api node dist/seed.js
+docker compose --profile prod up -d
+```
+
+For nightly backup at 01:00 IST, put `BACKUP_DIR` on the second disk and `OFFSITE_BACKUP_DIR` on the mounted off-site target, then run `scripts/db-backup.sh` from host cron. Each target keeps 14 daily snapshots and 12 monthly snapshots. Run `scripts/db-restore.sh /absolute/path/to/snapshot` with unused `RESTORE_DATABASE` and `RESTORE_MINIO_BUCKET` values for a monthly restore drill. Compare database rows and object downloads before accepting the restored snapshot.
+
+## Phase 1 clients
+
+### Admin web
+
+Run `npm ci --prefix web` and `npm run dev --prefix web` while the API is listening on port 3000. Open the dashboard on port 3001. Set `API_INTERNAL_URL` to a different API origin when you start or build Next.js. The production Compose profile includes the web service and routes the root path through Nginx. The admin client uses Next.js 16 LTS, since Next.js 14 in the BRD is outside support.
+
+### Employee app
+
+Copy `mobile/.env.example` to `mobile/.env.local`, set the API URL, and run `npm ci --prefix mobile`. Use a physical-device development build because the login flow checks device integrity and iOS uses a local native Core Location module. From `mobile/`, use `npx expo run:android --device` or `npx expo run:ios --device` with the corresponding native toolchain, then use `npm start`. Expo SDK 55 supports iOS 15.1 or later. The Android build targets a minimum of Android 8.
+
+Set the production bundle identifiers, Expo project ID, FCM configuration, APNs and signing credentials, and app-store URLs through the release environment. The configured Expo project enables EAS Update for compatible releases. Publish the HTTPS privacy policy in the admin settings before employee onboarding. Device GPS, integrity, camera, and push behavior need physical-device acceptance testing.
+
+### Release verification
+
+The backend suite checks a 100-row CSV import with row errors, the status engine over a two-week calendar, all six reports in both formats, shared rate limits, and the first check-in window for an overnight shift. Live SMS and push, HTTPS renewal, off-site backup and restore, Android/iOS device checks, and production network performance are deployment acceptance checks.

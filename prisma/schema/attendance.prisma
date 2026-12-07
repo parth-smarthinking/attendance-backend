@@ -159,3 +159,18 @@ model BlockedAttempt {
   @@index([reason])
   @@map("blocked_attempts")
 }
+
+/// Stores the original API response for both successful and blocked punch retries.
+model PunchRequestResult {
+  userId     String    @map("user_id") @db.Uuid
+  key        String    @db.Uuid
+  punchType  PunchType @map("punch_type")
+  sessionId  String    @map("session_id") @db.Uuid
+  deviceUid  String?   @map("device_uid") @db.VarChar(128)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  outcome    Json
+
+  @@id([userId, key])
+  @@index([expiresAt])
+  @@map("punch_request_results")
+}

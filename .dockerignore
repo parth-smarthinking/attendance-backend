@@ -6,3 +6,5 @@ coverage
 secrets
 src/generated
 .git
+web
+mobile

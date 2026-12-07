@@ -14,6 +14,7 @@ export const ErrorCodes = {
   FORBIDDEN: HttpStatus.FORBIDDEN,
   USER_INACTIVE: HttpStatus.FORBIDDEN,
   NOT_FOUND: HttpStatus.NOT_FOUND,
+  APP_UPDATE_REQUIRED: 426 as HttpStatus, // Upgrade Required
   CONFLICT: HttpStatus.CONFLICT,
 
   DEVICE_NOT_APPROVED: HttpStatus.UNPROCESSABLE_ENTITY,
@@ -34,6 +35,6 @@ export const ErrorCodes = {
   RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
   OTP_LOCKED: HttpStatus.TOO_MANY_REQUESTS,
   INTERNAL_ERROR: HttpStatus.INTERNAL_SERVER_ERROR,
-} as const satisfies Record<string, HttpStatus>;
+} as const satisfies Record<string, number>;
 
 export type ErrorCode = keyof typeof ErrorCodes;

@@ -14,7 +14,7 @@ export function configureApp(app: NestExpressApplication): INestApplication {
   app.set('trust proxy', config.get('TRUST_PROXY_HOPS', { infer: true }));
   app.use(helmet());
   const origins = config.get('CORS_ORIGINS', { infer: true }).split(',').map((s) => s.trim()).filter(Boolean);
-  app.enableCors({ origin: origins, exposedHeaders: ['X-Request-Id'] });
+  app.enableCors({ origin: origins, exposedHeaders: ['X-Request-Id', 'Content-Disposition'] });
 
   app.setGlobalPrefix('api/v1');
   app.useGlobalPipes(

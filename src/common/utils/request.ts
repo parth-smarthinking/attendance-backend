@@ -14,11 +14,12 @@ export function requestMeta(req: Request): RequestMeta {
     const v = req.headers[name];
     return typeof v === 'string' && v.length > 0 ? v : null;
   };
+  const deviceUid = header('x-device-id');
   return {
     ip: req.ip ?? null,
     userAgent: header('user-agent')?.slice(0, 255) ?? null,
     requestId: header('x-request-id'),
-    deviceUid: header('x-device-id')?.slice(0, 128) ?? null,
+    deviceUid: deviceUid && deviceUid.length <= 128 ? deviceUid : null,
     appVersion: header('x-app-version')?.slice(0, 20) ?? null,
   };
 }

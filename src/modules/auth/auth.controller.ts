@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
+import { RateGroup } from '../../common/guards/user-throttler.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import type { AuthUser } from '../../common/types/auth-user';
@@ -22,8 +23,15 @@ import {
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  @Public()
+  @Get('mobile-config')
+  async mobileConfig() {
+    return { data: await this.auth.mobileConfig() };
+  }
+
   /** BRD 7.1: OTP endpoints 5/min per IP */
   @Public()
+  @RateGroup('otp')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('otp/send')
   @HttpCode(200)
@@ -32,6 +40,7 @@ export class AuthController {
   }
 
   @Public()
+  @RateGroup('otp')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('otp/verify')
   @HttpCode(200)
@@ -40,6 +49,7 @@ export class AuthController {
   }
 
   @Public()
+  @RateGroup('web-login')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('login')
   @HttpCode(200)
@@ -48,6 +58,7 @@ export class AuthController {
   }
 
   @Public()
+  @RateGroup('otp')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('login/otp')
   @HttpCode(200)
@@ -56,6 +67,7 @@ export class AuthController {
   }
 
   @Public()
+  @RateGroup('refresh')
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('refresh')
   @HttpCode(200)
@@ -68,6 +80,13 @@ export class AuthController {
   @HttpCode(204)
   async logout(@Body() dto: LogoutDto, @CurrentUser() user: AuthUser, @Req() req: Request) {
     await this.auth.logout(user.id, dto.refresh_token, requestMeta(req));
+  }
+
+  @ApiBearerAuth()
+  @Post('consent')
+  @HttpCode(200)
+  async consent(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return { data: await this.auth.acceptConsent(user, requestMeta(req)) };
   }
 
   @ApiBearerAuth()

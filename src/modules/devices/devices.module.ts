@@ -1,9 +1,12 @@
 import { Module } from '@nestjs/common';
 import { DeviceRegistrationService } from './device-registration.service';
+import { DevicesController } from './devices.controller';
+import { DevicesService } from './devices.service';
 
-/** Phase 1 device binding. Admin endpoints (/devices ...) come with API generation. */
+/** DEV-01..08: registration on login + the admin approvals queue (/devices). */
 @Module({
-  providers: [DeviceRegistrationService],
+  controllers: [DevicesController],
+  providers: [DeviceRegistrationService, DevicesService],
   exports: [DeviceRegistrationService],
 })
 export class DevicesModule {}

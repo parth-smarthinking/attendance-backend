@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { resetDb } from './reset-db';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import * as bcrypt from 'bcrypt';
@@ -30,6 +31,7 @@ describe('Auth (e2e, real Postgres + Redis)', () => {
     await app.init();
     prisma = app.get(PrismaService);
     sms = app.get(SMS_PROVIDER);
+    await resetDb(prisma);
 
     const hash = await bcrypt.hash('Str0ngPassw0rd', 4);
     await prisma.user.createMany({

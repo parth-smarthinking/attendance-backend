@@ -9,3 +9,14 @@ secrets/
 src/generated/
 *.tsbuildinfo
 .DS_Store
+
+# Client build outputs and local configuration
+web/.next/
+web/next-env.d.ts
+web/*.tsbuildinfo
+web/.env.local
+mobile/.expo/
+mobile/dist/
+mobile/android/
+mobile/ios/
+mobile/.env.local

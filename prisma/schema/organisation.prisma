@@ -82,6 +82,7 @@ model Shift {
 
   userShifts     UserShift[]
   attendanceDays AttendanceDay[]
+  revisions      ShiftRevision[]
 
   @@map("shifts")
 }
@@ -95,6 +96,7 @@ model UserShift {
   /// NULL = current (open-ended). Inclusive end date.
   effectiveTo     DateTime? @map("effective_to") @db.Date
   weekOffOverride Int[]     @map("week_off_override") @db.SmallInt
+  hasWeekOffOverride Boolean @default(false) @map("has_week_off_override")
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -104,6 +106,26 @@ model UserShift {
   @@index([userId, effectiveFrom(sort: Desc)])
   @@index([shiftId])
   @@map("user_shifts")
+}
+
+/// Effective-dated shift rules. The parent row holds the latest configuration shown to admins.
+model ShiftRevision {
+  shiftId         String   @map("shift_id") @db.Uuid
+  effectiveFrom   DateTime @map("effective_from") @db.Date
+  name            String   @db.VarChar(60)
+  startTime       DateTime @map("start_time") @db.Time(0)
+  endTime         DateTime @map("end_time") @db.Time(0)
+  isNightShift    Boolean  @map("is_night_shift")
+  graceMin        Int      @map("grace_min") @db.SmallInt
+  halfDayMin      Int      @map("half_day_min") @db.SmallInt
+  fullDayMin      Int      @map("full_day_min") @db.SmallInt
+  earlyCheckinMin Int?     @map("early_checkin_min") @db.SmallInt
+  weekOffDays     Int[]    @map("week_off_days") @db.SmallInt
+
+  shift Shift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@id([shiftId, effectiveFrom])
+  @@map("shift_revisions")
 }
 
 /// [P1] BRD 6.10. UNIQUE(holiday_date, site_id) is NULLS NOT DISTINCT (SQL), so

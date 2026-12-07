@@ -7,6 +7,7 @@ import { AppException } from '../../common/errors/app.exception';
 import { opaqueToken } from '../../common/utils/crypto';
 import { toE164 } from '../../common/utils/phone';
 import type { RequestMeta } from '../../common/utils/request';
+import { datedShiftInclude, resolveShiftAssignment } from '../shifts/shift-resolver.service';
 import { businessDateString, dateOnly } from '../../common/utils/time';
 import { AuditService } from '../audit/audit.service';
 import { DeviceRegistrationService } from '../devices/device-registration.service';
@@ -53,46 +54,43 @@ export class AuthService {
 
   /** POST /auth/otp/verify: verify OTP, register the phone, issue tokens. */
   async verifyOtp(dto: OtpVerifyDto, meta: RequestMeta) {
-    const phone = this.normalisePhone(dto.phone);
+    let user: User | null = null;
     try {
+      const phone = this.normalisePhone(dto.phone);
+      await this.settings.requireAppVersion(meta.appVersion ?? dto.device.app_version);
       await this.otp.verify(phone, dto.otp);
-    } catch (err) {
-      await this.audit.logSafe({
-        action: 'LOGIN_FAILED',
-        entityType: 'user',
-        entityId: null,
-        after: { channel: 'otp', phone, code: err instanceof AppException ? err.code : 'ERROR' },
+      user = await this.prisma.user.findUnique({ where: { phone } });
+      if (!user || user.deletedAt) throw new AppException('OTP_INVALID', 'Wrong OTP');
+      if (user.status !== 'ACTIVE') throw new AppException('USER_INACTIVE', 'Your account is deactivated');
+
+      const device = await this.devices.registerOnLogin(
+        user.id,
+        {
+          deviceUid: dto.device.device_uid,
+          platform: dto.device.platform,
+          model: dto.device.model,
+          osVersion: dto.device.os_version,
+          appVersion: dto.device.app_version,
+          isRooted: dto.device.is_rooted,
+          isEmulator: dto.device.is_emulator,
+        },
         meta,
-      });
+      );
+
+      const tokens = await this.tokens.issueForLogin(user, device.id, meta);
+      await this.afterLogin(user, 'otp', meta);
+      return { ...tokens, user: this.publicUser(user), device_status: device.status };
+    } catch (err) {
+      await this.failedLogin('otp', user, err, meta);
       throw err;
     }
+  }
 
-    const user = await this.prisma.user.findUnique({ where: { phone } });
-    // An OTP is only ever sent to an ACTIVE user, but the user may have been
-    // deactivated in the 5 minutes since.
-    if (!user || user.deletedAt) throw new AppException('OTP_INVALID', 'Wrong OTP');
-    if (user.status !== 'ACTIVE') throw new AppException('USER_INACTIVE', 'Your account is deactivated');
-
-    const device = await this.devices.registerOnLogin(
-      user.id,
-      {
-        deviceUid: dto.device.device_uid,
-        platform: dto.device.platform,
-        model: dto.device.model,
-        osVersion: dto.device.os_version,
-        appVersion: dto.device.app_version,
-        isRooted: dto.device.is_rooted,
-        isEmulator: dto.device.is_emulator,
-      },
-      meta,
-    );
-
-    const tokens = await this.tokens.issueForLogin(user, device.id, meta);
-    await this.afterLogin(user, 'otp', meta);
+  async mobileConfig() {
     return {
-      ...tokens,
-      user: this.publicUser(user),
-      device_status: device.status,
+      min_app_version: await this.settings.get('min_app_version'),
+      privacy_policy_version: await this.settings.get('privacy_policy_version'),
+      privacy_policy_url: await this.settings.get('privacy_policy_url') || null,
     };
   }
 
@@ -104,79 +102,67 @@ export class AuthService {
    * their mobile; POST /auth/login/otp finishes the login.
    */
   async webLogin(dto: WebLoginDto, meta: RequestMeta) {
-    const email = dto.email.trim().toLowerCase();
-    const failsKey = RedisKeys.passwordFails(email);
+    let user: User | null = null;
+    try {
+      const email = dto.email.trim().toLowerCase();
+      const failsKey = RedisKeys.passwordFails(email);
 
-    const fails = Number((await this.redis.get(failsKey)) ?? 0);
-    if (fails >= PASSWORD_MAX_FAILS) {
-      const ttl = await this.redis.ttl(failsKey);
-      throw new AppException('RATE_LIMITED', 'Too many failed logins. Try again later.', {
-        retry_after: ttl > 0 ? ttl : PASSWORD_LOCK_S,
-      });
+      const fails = Number((await this.redis.get(failsKey)) ?? 0);
+      if (fails >= PASSWORD_MAX_FAILS) {
+        const ttl = await this.redis.ttl(failsKey);
+        throw new AppException('RATE_LIMITED', 'Too many failed logins. Try again later.', {
+          retry_after: ttl > 0 ? ttl : PASSWORD_LOCK_S,
+        });
+      }
+
+      user = await this.prisma.user.findUnique({ where: { email } });
+      const passwordOk = await this.passwords.verify(dto.password, user?.passwordHash);
+
+      if (!user || user.deletedAt || !passwordOk || !isWebRole(user.role)) {
+        const n = await this.redis.incr(failsKey);
+        if (n === 1) await this.redis.expire(failsKey, PASSWORD_LOCK_S);
+        throw new AppException('INVALID_CREDENTIALS', 'Email or password is wrong');
+      }
+      await this.redis.del(failsKey);
+      if (user.status !== 'ACTIVE') throw new AppException('USER_INACTIVE', 'Your account is deactivated');
+
+      if (user.mfaEnabled) {
+        const challenge = opaqueToken();
+        await this.redis.set(RedisKeys.mfaChallenge(challenge), user.id, 'EX', MFA_CHALLENGE_TTL_S);
+        const sent = await this.otp.send(user.phone, true);
+        return { mfa_required: true as const, mfa_token: challenge, ...sent };
+      }
+
+      const tokens = await this.tokens.issueForLogin(user, null, meta);
+      await this.afterLogin(user, 'password', meta);
+      return { mfa_required: false as const, ...tokens, user: this.publicUser(user) };
+    } catch (err) {
+      await this.failedLogin('password', user, err, meta);
+      throw err;
     }
-
-    const user = await this.prisma.user.findUnique({ where: { email } });
-    const passwordOk = await this.passwords.verify(dto.password, user?.passwordHash);
-
-    if (!user || user.deletedAt || !passwordOk || !isWebRole(user.role)) {
-      const n = await this.redis.incr(failsKey);
-      if (n === 1) await this.redis.expire(failsKey, PASSWORD_LOCK_S);
-      await this.audit.logSafe({
-        actorId: user?.id ?? null,
-        actorRole: user?.role ?? null,
-        action: 'LOGIN_FAILED',
-        entityType: 'user',
-        entityId: user?.id ?? null,
-        after: { channel: 'password', email },
-        meta,
-      });
-      throw new AppException('INVALID_CREDENTIALS', 'Email or password is wrong');
-    }
-    await this.redis.del(failsKey);
-    if (user.status !== 'ACTIVE') throw new AppException('USER_INACTIVE', 'Your account is deactivated');
-
-    if (user.mfaEnabled) {
-      const challenge = opaqueToken();
-      await this.redis.set(RedisKeys.mfaChallenge(challenge), user.id, 'EX', MFA_CHALLENGE_TTL_S);
-      const sent = await this.otp.send(user.phone, true);
-      return { mfa_required: true as const, mfa_token: challenge, ...sent };
-    }
-
-    const tokens = await this.tokens.issueForLogin(user, null, meta);
-    await this.afterLogin(user, 'password', meta);
-    return { mfa_required: false as const, ...tokens, user: this.publicUser(user) };
   }
 
   /** POST /auth/login/otp: second factor for web login. */
   async webLoginOtp(dto: WebLoginOtpDto, meta: RequestMeta) {
+    let user: User | null = null;
     const key = RedisKeys.mfaChallenge(dto.mfa_token);
-    const userId = await this.redis.get(key);
-    if (!userId) throw new AppException('OTP_EXPIRED', 'Login step expired. Enter your password again.');
-
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || user.deletedAt) throw new AppException('UNAUTHORIZED', 'Login step expired');
-
     try {
+      const userId = await this.redis.get(key);
+      if (!userId) throw new AppException('OTP_EXPIRED', 'Login step expired. Enter your password again.');
+      user = await this.prisma.user.findUnique({ where: { id: userId } });
+      if (!user || user.deletedAt || !user.mfaEnabled || !isWebRole(user.role)) throw new AppException('UNAUTHORIZED', 'Login step expired');
+      if (user.status !== 'ACTIVE') throw new AppException('USER_INACTIVE', 'Your account is deactivated');
       await this.otp.verify(user.phone, dto.otp);
+      if ((await this.redis.del(key)) !== 1) throw new AppException('OTP_EXPIRED', 'Login step expired');
+
+      const tokens: IssuedTokens = await this.tokens.issueForLogin(user, null, meta);
+      await this.afterLogin(user, 'password+otp', meta);
+      return { mfa_required: false as const, ...tokens, user: this.publicUser(user) };
     } catch (err) {
-      await this.audit.logSafe({
-        actorId: user.id,
-        actorRole: user.role,
-        action: 'LOGIN_FAILED',
-        entityType: 'user',
-        entityId: user.id,
-        after: { channel: 'password+otp', code: err instanceof AppException ? err.code : 'ERROR' },
-        meta,
-      });
+      await this.failedLogin('password+otp', user, err, meta);
       if (err instanceof AppException && err.code === 'OTP_LOCKED') await this.redis.del(key);
       throw err;
     }
-    await this.redis.del(key);
-    if (user.status !== 'ACTIVE') throw new AppException('USER_INACTIVE', 'Your account is deactivated');
-
-    const tokens: IssuedTokens = await this.tokens.issueForLogin(user, null, meta);
-    await this.afterLogin(user, 'password+otp', meta);
-    return { mfa_required: false as const, ...tokens, user: this.publicUser(user) };
   }
 
   // --------------------------------------------------------------- session ---
@@ -193,6 +179,22 @@ export class AuthService {
   }
 
   /** GET /auth/me: profile, role, assigned sites, current shift, device status. */
+  /** POST /auth/consent (NFR-07): record acceptance of the current privacy policy version. Idempotent. */
+  async acceptConsent(user: { id: string; role: User['role'] }, meta: RequestMeta) {
+    const policyVersion = await this.settings.get('privacy_policy_version');
+    const consent = await this.prisma.userConsent.upsert({
+      where: { userId_policyVersion: { userId: user.id, policyVersion } },
+      create: { userId: user.id, policyVersion, ipAddress: meta.ip ?? null },
+      update: {},
+      select: { acceptedAt: true },
+    });
+    await this.audit.logSafe({
+      actorId: user.id, actorRole: user.role, action: 'CONSENT_ACCEPTED',
+      entityType: 'user', entityId: user.id, after: { policy_version: policyVersion }, meta,
+    });
+    return { policy_version: policyVersion, accepted_at: consent.acceptedAt };
+  }
+
   async me(userId: string, deviceId: string | null) {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -214,7 +216,7 @@ export class AuthService {
         effectiveFrom: { lte: today },
         OR: [{ effectiveTo: null }, { effectiveTo: { gte: today } }],
       },
-      include: { shift: true },
+      include: datedShiftInclude(today),
       orderBy: { effectiveFrom: 'desc' },
     });
     const device = deviceId
@@ -247,16 +249,8 @@ export class AuthService {
           geofence_type: a.site.geofenceType,
           is_primary: a.isPrimary,
         })),
-      shift: shift && {
-        id: shift.shift.id,
-        name: shift.shift.name,
-        start: shift.shift.startTime.toISOString().slice(11, 16),
-        end: shift.shift.endTime.toISOString().slice(11, 16),
-        grace_min: shift.shift.graceMin,
-        is_night_shift: shift.shift.isNightShift,
-        week_off_days: shift.weekOffOverride.length ? shift.weekOffOverride : shift.shift.weekOffDays,
-        effective_from: shift.effectiveFrom.toISOString().slice(0, 10),
-      },
+      shift: shift && this.shiftProfile(shift),
+      app: await this.mobileConfig(),
       device: device && { id: device.id, status: device.status, platform: device.platform, model: device.model },
       device_status: device?.status ?? null,
       privacy_consent: { version: policyVersion, accepted_at: consent?.acceptedAt ?? null },
@@ -273,6 +267,25 @@ export class AuthService {
       });
     }
     return phone;
+  }
+
+  private shiftProfile(assignment: Parameters<typeof resolveShiftAssignment>[0] & { effectiveFrom: Date }) {
+    const { shift, weekOffDays } = resolveShiftAssignment(assignment);
+    return {
+      id: shift.id, name: shift.name,
+      start: shift.startTime.toISOString().slice(11, 16), end: shift.endTime.toISOString().slice(11, 16),
+      grace_min: shift.graceMin, is_night_shift: shift.isNightShift, week_off_days: weekOffDays,
+      effective_from: assignment.effectiveFrom.toISOString().slice(0, 10),
+    };
+  }
+
+  private failedLogin(channel: string, user: User | null, err: unknown, meta: RequestMeta) {
+    return this.audit.logSafe({
+      actorId: user?.id, actorRole: user?.role,
+      action: 'LOGIN_FAILED', entityType: 'user', entityId: user?.id,
+      after: { channel, code: err instanceof AppException ? err.code : 'ERROR' },
+      meta,
+    });
   }
 
   private async afterLogin(user: User, channel: string, meta: RequestMeta): Promise<void> {

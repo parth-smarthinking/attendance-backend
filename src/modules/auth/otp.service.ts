@@ -4,7 +4,7 @@ import type Redis from 'ioredis';
 import { REDIS } from '../../infra/redis/redis.module';
 import { SMS_PROVIDER, type SmsProvider } from '../../infra/sms/sms.provider';
 import { AppException } from '../../common/errors/app.exception';
-import { hmacHex, safeEqualHex, sixDigitOtp } from '../../common/utils/crypto';
+import { hmacHex, sixDigitOtp } from '../../common/utils/crypto';
 import type { Env } from '../../config/env.validation';
 import { SettingsService } from '../settings/settings.service';
 import {
@@ -14,6 +14,47 @@ import {
   OTP_SEND_WINDOW_S,
   RedisKeys,
 } from './auth.constants';
+
+const RESERVE_OTP = `
+  local locked = redis.call('TTL', KEYS[1])
+  if locked >= 0 then return {'LOCKED', locked} end
+  local cooldown = redis.call('TTL', KEYS[2])
+  if cooldown >= 0 then return {'COOLDOWN', cooldown} end
+  local sends = tonumber(redis.call('GET', KEYS[3]) or '0')
+  if sends >= tonumber(ARGV[1]) then return {'SEND_LIMIT', redis.call('TTL', KEYS[3])} end
+  if redis.call('INCR', KEYS[3]) == 1 then redis.call('EXPIRE', KEYS[3], ARGV[2]) end
+  redis.call('SET', KEYS[2], '1', 'EX', ARGV[3])
+  if ARGV[4] ~= '' then
+    redis.call('DEL', KEYS[4])
+    redis.call('HSET', KEYS[4], 'h', ARGV[4], 'a', '0')
+    redis.call('EXPIRE', KEYS[4], ARGV[5])
+  end
+  return {'OK', 0}
+`;
+
+const VERIFY_OTP = `
+  local locked = redis.call('TTL', KEYS[1])
+  if locked >= 0 then return {'LOCKED', locked} end
+  local stored = redis.call('HGET', KEYS[2], 'h')
+  if not stored then return {'EXPIRED', 0} end
+
+  local difference = 0
+  for i = 1, #stored do
+    difference = bit.bor(difference, bit.bxor(string.byte(stored, i), string.byte(ARGV[1], i)))
+  end
+  if difference == 0 then
+    redis.call('DEL', KEYS[2])
+    return {'OK', 0}
+  end
+  local attempts = redis.call('HINCRBY', KEYS[2], 'a', 1)
+  local maxAttempts = tonumber(ARGV[2])
+  if attempts >= maxAttempts then
+    redis.call('DEL', KEYS[2])
+    redis.call('SET', KEYS[1], '1', 'EX', ARGV[3])
+    return {'LOCKED', tonumber(ARGV[3])}
+  end
+  return {'WRONG', maxAttempts - attempts}
+`;
 
 /**
  * SMS OTP (AUTH-01..04). OTPs live only in Redis (BRD 6.4):
@@ -42,73 +83,30 @@ export class OtpService {
    * and the number's existence is not revealed (AUTH-04).
    */
   async send(phone: string, deliver: boolean): Promise<{ expires_in: number; resend_after: number }> {
-    await this.assertNotLocked(phone);
-
-    const cooldownTtl = await this.redis.ttl(RedisKeys.otpCooldown(phone));
-    if (cooldownTtl > 0) {
-      throw new AppException('RATE_LIMITED', `Please wait ${cooldownTtl} s before requesting a new OTP`, {
-        retry_after: cooldownTtl,
-      });
-    }
-
-    const sendsKey = RedisKeys.otpSends(phone);
-    const sends = await this.redis.incr(sendsKey);
-    if (sends === 1) await this.redis.expire(sendsKey, OTP_SEND_WINDOW_S);
-    if (sends > OTP_SEND_MAX_PER_WINDOW) {
-      const ttl = await this.redis.ttl(sendsKey);
-      throw new AppException('RATE_LIMITED', 'Too many OTP requests. Try again later.', {
-        retry_after: ttl > 0 ? ttl : OTP_SEND_WINDOW_S,
-      });
-    }
-
     const expiresIn = await this.settings.get('otp_expiry_s');
-    await this.redis.set(RedisKeys.otpCooldown(phone), '1', 'EX', OTP_RESEND_AFTER_S);
-
-    if (deliver) {
-      const otp = sixDigitOtp();
-      const key = RedisKeys.otp(phone);
-      await this.redis
-        .multi()
-        .del(key)
-        .hset(key, { h: this.digest(phone, otp), a: '0' })
-        .expire(key, expiresIn)
-        .exec();
-      await this.sms.sendOtp(phone, otp);
-    }
+    const otp = deliver ? sixDigitOtp() : null;
+    const [state, ttl] = await this.redis.eval(
+      RESERVE_OTP, 4,
+      RedisKeys.otpLock(phone), RedisKeys.otpCooldown(phone), RedisKeys.otpSends(phone), RedisKeys.otp(phone),
+      OTP_SEND_MAX_PER_WINDOW, OTP_SEND_WINDOW_S, OTP_RESEND_AFTER_S, otp ? this.digest(phone, otp) : '', expiresIn,
+    ) as [string, number];
+    const retry = Math.max(1, ttl);
+    if (state === 'LOCKED') throw new AppException('OTP_LOCKED', 'Too many wrong OTPs. Try again later.', { retry_after: retry });
+    if (state === 'COOLDOWN') throw new AppException('RATE_LIMITED', `Please wait ${retry} s before requesting a new OTP`, { retry_after: retry });
+    if (state === 'SEND_LIMIT') throw new AppException('RATE_LIMITED', 'Too many OTP requests. Try again later.', { retry_after: ttl >= 0 ? retry : OTP_SEND_WINDOW_S });
+    if (otp) await this.sms.sendOtp(phone, otp);
     return { expires_in: expiresIn, resend_after: OTP_RESEND_AFTER_S };
   }
 
-  /** Throws OTP_EXPIRED / OTP_INVALID / OTP_LOCKED; consumes the OTP on success. */
+  /** Atomically verifies and consumes the OTP, or increments the number's wrong-attempt counter. */
   async verify(phone: string, otp: string): Promise<void> {
-    await this.assertNotLocked(phone);
-
-    const key = RedisKeys.otp(phone);
-    const stored = await this.redis.hget(key, 'h');
-    if (!stored) throw new AppException('OTP_EXPIRED', 'OTP expired or not requested. Request a new one.');
-
-    if (safeEqualHex(stored, this.digest(phone, otp))) {
-      // Single use. If two verifies race, only the one that deletes the key wins.
-      const deleted = await this.redis.del(key);
-      if (deleted === 1) return;
-      throw new AppException('OTP_EXPIRED', 'OTP already used. Request a new one.');
-    }
-
     const maxAttempts = await this.settings.get('otp_max_attempts');
-    const attempts = await this.redis.hincrby(key, 'a', 1);
-    if (attempts >= maxAttempts) {
-      await this.redis.multi().del(key).set(RedisKeys.otpLock(phone), '1', 'EX', OTP_LOCK_S).exec();
-      throw new AppException('OTP_LOCKED', 'Too many wrong OTPs. Try again in 15 minutes.', {
-        retry_after: OTP_LOCK_S,
-      });
-    }
-    throw new AppException('OTP_INVALID', 'Wrong OTP', { attempts_left: maxAttempts - attempts });
-  }
-
-  private async assertNotLocked(phone: string): Promise<void> {
-    const ttl = await this.redis.ttl(RedisKeys.otpLock(phone));
-    if (ttl > 0) {
-      throw new AppException('OTP_LOCKED', 'Too many wrong OTPs. Try again later.', { retry_after: ttl });
-    }
+    const [state, value] = await this.redis.eval(
+      VERIFY_OTP, 2, RedisKeys.otpLock(phone), RedisKeys.otp(phone), this.digest(phone, otp), maxAttempts, OTP_LOCK_S,
+    ) as [string, number];
+    if (state === 'LOCKED') throw new AppException('OTP_LOCKED', 'Too many wrong OTPs. Try again in 15 minutes.', { retry_after: Math.max(1, value) });
+    if (state === 'EXPIRED') throw new AppException('OTP_EXPIRED', 'OTP expired or not requested. Request a new one.');
+    if (state === 'WRONG') throw new AppException('OTP_INVALID', 'Wrong OTP', { attempts_left: value });
   }
 
   private digest(phone: string, otp: string): string {

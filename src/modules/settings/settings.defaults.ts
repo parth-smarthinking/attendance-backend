@@ -19,6 +19,7 @@ export const SETTING_DEFAULTS = {
   otp_max_attempts: { value: 3, description: 'Wrong OTP tries before a 15-minute lock' },
   timezone: { value: 'Asia/Kolkata', description: 'Business timezone for dates and reports' },
   min_app_version: { value: '1.0.0', description: 'Force update below this app version (NFR-13)' },
+  privacy_policy_url: { value: '', description: 'Public HTTPS link to the employee privacy policy' },
   privacy_policy_version: { value: '1', description: 'Current privacy policy version users must accept (NFR-07)' },
 
   // ---- Phase 2 (BRD 9.1)
