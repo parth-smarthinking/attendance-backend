@@ -1,8 +1,15 @@
-export const REPORT_TYPES = ['daily', 'muster', 'late', 'blocked', 'punch_audit', 'payroll'] as const;
+import type { AlertStatus, AlertType, RequestStatus } from '../../generated/prisma/client';
+
+export const REPORT_TYPES = ['daily', 'muster', 'late', 'blocked', 'punch_audit', 'payroll', 'leave_register', 'leave_balance', 'regularization', 'overtime', 'alerts'] as const;
 export type ReportType = (typeof REPORT_TYPES)[number];
 
 /** Canonical filter object; the GET query strings and POST /reports/export `filters` both map onto it. */
 export interface ReportFilters {
+  year?: number;
+  leave_type_id?: string;
+  status?: RequestStatus;
+  alert_status?: AlertStatus;
+  alert_type?: AlertType;
   date?: string;
   month?: string;
   from?: string;

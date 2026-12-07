@@ -60,3 +60,10 @@ yes/no from the project owner.
 - **A-26 Reports export inline up to 5000 rows**, larger ones are queued and delivered as a signed MinIO URL.
 - **A-27 MinIO has two endpoints:** `MINIO_ENDPOINT` (internal) and `MINIO_PUBLIC_ENDPOINT` (used for presigned URLs handed to clients).
 - **A-28 `is_attendance_tracked` defaults to true for EMPLOYEE and MANAGER, false for ADMIN and SUPER_ADMIN**; set it explicitly to track an admin.
+
+## Phase 2 workflow rules
+
+- Leave carry-forward uses the recorded unused balance from the previous calendar year, capped by the leave type. The opening balance is set when the new year's balance is first created.
+- A half-day leave splits the snapshotted shift at its midpoint. Payroll credits approved paid leave and only counts the work portion of a half-day leave when a check-in exists.
+- A location-disabled or untrusted ping can update the last-seen timestamp. The live map uses the latest trusted coordinates and marks them stale after 30 minutes. A LEFT_SITE alert requires trusted outside pings spanning more than the configured tolerance.
+- The alerts flow creates one inbox entry per eligible recipient. Push works through the configured provider and an approved device with a registered push token.

@@ -93,7 +93,7 @@ export class RegularizationService {
         const day = await this.days.ensureDay(tx, before.userId, date);
         this.validateDay(before.regType, day, before.requestedCheckIn, before.requestedCheckOut);
         await this.validateDate(tx, before.userId, date, tz, before.requestedCheckIn, before.requestedCheckOut);
-        const data: Prisma.AttendanceDayUncheckedUpdateInput = { isManuallyEdited: true };
+        const data: Prisma.AttendanceDayUncheckedUpdateInput = { isManuallyEdited: true, isFinalized: true };
         for (const [punchType, time] of [['CHECK_IN', before.requestedCheckIn], ['CHECK_OUT', before.requestedCheckOut]] as const) {
           if (!time) continue;
           const punch = await tx.punch.create({ data: {
@@ -109,6 +109,11 @@ export class RegularizationService {
       }
       const after = await tx.regularizationRequest.update({ where: { id }, data: { status, attendanceDayId, approverId: actor.id, approverRemark: reason, decidedAt: new Date() }, include });
       await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: status, entityType: 'regularization_request', entityId: id, before: dto(before), after: dto(after), reason, meta }, tx);
+      await tx.notification.create({ data: {
+        userId: before.userId, type: 'REGULARIZATION_DECIDED', title: 'Attendance correction updated',
+        body: status === 'APPROVED' ? 'Your attendance correction was approved.' : 'Your attendance correction was rejected.',
+        data: { regularization_id: id, status },
+      } });
       return dto(after);
     });
   }

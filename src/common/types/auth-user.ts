@@ -21,4 +21,5 @@ export interface AccessTokenClaims {
   /** refresh-token family id */
   sid: string;
   typ: 'access';
+  exp?: number;
 }

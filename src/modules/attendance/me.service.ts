@@ -29,7 +29,7 @@ export class MeService {
     const today = await this.days.businessDate(now);
 
     // a night shift started yesterday and still open belongs to yesterday's date (ATT-07)
-    const open = await this.prisma.attendanceDay.findFirst({ where: { userId: actor.id, checkInAt: { not: null }, checkOutAt: null }, orderBy: { attendanceDate: 'desc' } });
+    const open = await this.prisma.attendanceDay.findFirst({ where: { userId: actor.id, checkInAt: { not: null }, checkOutAt: null, isFinalized: false }, orderBy: { attendanceDate: 'desc' } });
     const usableOpen = open && (!open.shiftEndAt || now.getTime() <= open.shiftEndAt.getTime() + afterMin * 60_000) ? open : null;
     const window = usableOpen ? null : await this.shifts.checkInWindow(actor.id, today, now, timezone, await this.settings.get('early_checkin_min'));
     const date = usableOpen ? ymd(usableOpen.attendanceDate) : (window?.active?.date ?? today);
@@ -72,7 +72,7 @@ export class MeService {
         max_accuracy_m: x.max_accuracy_m, is_primary: primary.has(x.id),
         timezone: x.timezone, allowed_from: x.allowed_from, allowed_to: x.allowed_to,
       })),
-      limits: { max_accuracy_m: await this.settings.get('max_accuracy_m'), max_location_age_s: await this.settings.get('max_location_age_s'), strict_accuracy_buffer: await this.settings.get('strict_accuracy_buffer') },
+      limits: { max_accuracy_m: await this.settings.get('max_accuracy_m'), max_location_age_s: await this.settings.get('max_location_age_s'), strict_accuracy_buffer: await this.settings.get('strict_accuracy_buffer'), ping_interval_min: await this.settings.get('ping_interval_min'), offline_punch_max_age_h: Math.min(12, await this.settings.get('offline_punch_max_age_h')) },
       app: { min_app_version: await this.settings.get('min_app_version'), privacy_policy_version: await this.settings.get('privacy_policy_version'), privacy_policy_url: await this.settings.get('privacy_policy_url') || null },
       device_status: device?.status ?? null,
     };
@@ -115,7 +115,7 @@ export class MeService {
       check_in_at: day.checkInAt, check_out_at: day.checkOutAt, check_in_site: day.checkInSite, check_out_site: day.checkOutSite,
       worked_minutes: day.workedMinutes, break_minutes: day.breakMinutes, late_minutes: day.lateMinutes, early_exit_minutes: day.earlyExitMinutes,
       is_auto_checkout: day.isAutoCheckout, is_manually_edited: day.isManuallyEdited, worked_on_off_day: day.workedOnOffDay, remarks: day.remarks,
-      punches: day.punches.map((p) => ({ id: p.id, punch_type: p.punchType, source: p.source, server_time: p.serverTime, site: p.site, selfie_key: p.selfieDeletedAt ? null : p.selfieKey })),
+      punches: day.punches.map((p) => ({ id: p.id, punch_type: p.punchType, source: p.source, is_offline: p.isOffline, synced_at: p.syncedAt, server_time: p.serverTime, site: p.site, selfie_key: p.selfieDeletedAt ? null : p.selfieKey })),
     };
   }
 

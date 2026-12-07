@@ -69,14 +69,15 @@ export class DashboardService {
       const us = shiftOf.get(u.id);
       const mine = days.filter((d) => d.userId === u.id);
       // an open night-shift session from yesterday wins over today's (empty) row
-      const openYesterday = mine.find((d) => d.attendanceDate.getTime() === yesterday.getTime() && d.checkInAt && !d.checkOutAt && (!d.shiftEndAt || now.getTime() <= d.shiftEndAt.getTime() + afterMin * 60_000));
+      const openYesterday = mine.find((d) => d.attendanceDate.getTime() === yesterday.getTime() && d.checkInAt && !d.checkOutAt && !d.isFinalized && (!d.shiftEndAt || now.getTime() <= d.shiftEndAt.getTime() + afterMin * 60_000));
       const day = openYesterday ?? mine.find((d) => d.attendanceDate.getTime() === today.getTime());
       const holiday = holidays.find((h) => h.siteId === null || u.siteAssignments.some((s) => s.siteId === h.siteId));
       const weekOff = us ? isWeekOff(us.weekOffDays, date) : false;
       const times = us ? shiftTimes(us.shift, date, tz) : null;
 
       let state: 'CHECKED_IN' | 'CHECKED_OUT' | 'NOT_YET_IN' | 'ABSENT' | 'OFF';
-      if (day?.checkInAt) state = day.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN';
+      if (day?.status === 'ON_LEAVE') state = 'OFF';
+      else if (day?.checkInAt) state = day.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN';
       else if (holiday || weekOff) state = 'OFF';
       else if (times && now > times.endAt) state = 'ABSENT';
       else state = 'NOT_YET_IN';
@@ -92,7 +93,7 @@ export class DashboardService {
           attendance_day_id: day?.id ?? null,
           check_in_at: day?.checkInAt ?? null, check_in_site: day?.checkInSite ?? null, check_out_at: day?.checkOutAt ?? null,
           // live for an open session (W2 "Worked: live for open sessions")
-          worked_minutes: day?.checkInAt && !day.checkOutAt ? Math.max(0, minutesBetween(day.checkInAt, now)) : (day?.workedMinutes ?? 0),
+          worked_minutes: day?.checkInAt && !day.checkOutAt ? Math.max(0, minutesBetween(day.checkInAt, now) - day.breakMinutes) : (day?.workedMinutes ?? 0),
           late_minutes: day?.lateMinutes ?? 0, is_late: day?.isLate ?? false,
           selfie_key: day?.checkInPunch && !day.checkInPunch.selfieDeletedAt ? day.checkInPunch.selfieKey : null,
         },
@@ -109,6 +110,7 @@ export class DashboardService {
       checked_out: count((r) => r.state === 'CHECKED_OUT'),
       absent: count((r) => r.state === 'ABSENT'),
       off: count((r) => r.state === 'OFF'),
+      on_leave: count((r) => r.row.status === 'ON_LEAVE'),
       blocked_attempts: blockedToday,
     };
 

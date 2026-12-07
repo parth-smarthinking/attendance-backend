@@ -2,7 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import { z } from 'zod';
-import { BlockReason } from '../../generated/prisma/client';
+import { AlertStatus, AlertType, BlockReason, RequestStatus, ReportType as DbReportType } from '../../generated/prisma/client';
 import { isCalendarDate } from '../../common/utils/time';
 import { AppException } from '../../common/errors/app.exception';
 import type { AuthUser } from '../../common/types/auth-user';
@@ -17,6 +17,8 @@ const ymd = z.string().refine(isCalendarDate, 'Expected a valid YYYY-MM-DD date'
 const filtersSchema = z.object({
   date: ymd.optional(), month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(), from: ymd.optional(), to: ymd.optional(),
   site_id: z.string().uuid().optional(), department_id: z.string().uuid().optional(), user_id: z.string().uuid().optional(),
+  year: z.number().int().min(2000).max(2200).optional(), leave_type_id: z.string().uuid().optional(),
+  status: z.enum(RequestStatus).optional(), alert_status: z.enum(AlertStatus).optional(), alert_type: z.enum(AlertType).optional(),
   reason: z.array(z.enum(BlockReason)).optional(), search: z.string().max(100).optional(), sort: z.string().max(40).optional(),
 }).strict();
 
@@ -46,7 +48,7 @@ export class ReportExportService {
       const body = await renderReport(probe, format);
       return { kind: 'file', filename: this.filename(type, format), mime: FORMAT_META[format].mime, body };
     }
-    const row = await this.prisma.reportExport.create({ data: { requestedBy: actor.id, reportType: type.toUpperCase() as never, format, filters: filters as object, status: 'QUEUED' } });
+    const row = await this.prisma.reportExport.create({ data: { requestedBy: actor.id, reportType: type.toUpperCase() as DbReportType, format, filters: filters as object, status: 'QUEUED' } });
     try {
       await this.queue.add(Jobs.reportExport, { exportId: row.id }, { jobId: row.id });
     } catch (err) {

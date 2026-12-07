@@ -1,3 +1,4 @@
+import { AlertService } from '../alerts/alert.service';
 import { Injectable } from '@nestjs/common';
 import type { Device, Platform } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
@@ -30,49 +31,40 @@ export class DeviceRegistrationService {
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
+    private readonly alerts: AlertService,
   ) {}
 
   async registerOnLogin(userId: string, info: DeviceInfo, meta: RequestMeta): Promise<Device> {
-    const existing = await this.prisma.device.findUnique({
-      where: { userId_deviceUid: { userId, deviceUid: info.deviceUid } },
+    const autoApproveFirst = await this.settings.get('auto_approve_first_device');
+    const { device, registered } = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${userId}))`;
+      const existing = await tx.device.findUnique({ where: { userId_deviceUid: { userId, deviceUid: info.deviceUid } } });
+      const flagged = info.isRooted || info.isEmulator;
+      if (existing) {
+        const device = await tx.device.update({ where: { id: existing.id }, data: {
+          platform: info.platform, model: info.model ?? existing.model, osVersion: info.osVersion ?? existing.osVersion,
+          appVersion: info.appVersion ?? existing.appVersion, isRooted: existing.isRooted || info.isRooted,
+          isEmulator: existing.isEmulator || info.isEmulator, lastSeenAt: new Date(),
+        } });
+        if (flagged && !existing.isRooted && !existing.isEmulator) {
+          await this.alerts.raise(tx, 'DEVICE_COMPROMISED', userId, { data: { device_id: device.id } });
+        }
+        return { device, registered: false };
+      }
+
+      const firstDevice = await tx.device.count({ where: { userId } }) === 0;
+      const autoApprove = firstDevice && !flagged && autoApproveFirst;
+      const device = await tx.device.create({ data: {
+        userId, deviceUid: info.deviceUid, platform: info.platform, model: info.model ?? null,
+        osVersion: info.osVersion ?? null, appVersion: info.appVersion ?? null, isRooted: info.isRooted,
+        isEmulator: info.isEmulator, status: autoApprove ? 'APPROVED' : 'PENDING',
+        approvedAt: autoApprove ? new Date() : null, remark: autoApprove ? 'Auto-approved first device' : null, lastSeenAt: new Date(),
+      } });
+      await this.alerts.raise(tx, 'NEW_DEVICE', userId, { data: { device_id: device.id } });
+      if (flagged) await this.alerts.raise(tx, 'DEVICE_COMPROMISED', userId, { data: { device_id: device.id } });
+      return { device, registered: true };
     });
-
-    if (existing) {
-      return this.prisma.device.update({
-        where: { id: existing.id },
-        data: {
-          platform: info.platform,
-          model: info.model ?? existing.model,
-          osVersion: info.osVersion ?? existing.osVersion,
-          appVersion: info.appVersion ?? existing.appVersion,
-          isRooted: existing.isRooted || info.isRooted,
-          isEmulator: existing.isEmulator || info.isEmulator,
-          lastSeenAt: new Date(),
-        },
-      });
-    }
-
-    const priorDevices = await this.prisma.device.count({ where: { userId } });
-    const flagged = info.isRooted || info.isEmulator;
-    const autoApprove =
-      priorDevices === 0 && !flagged && (await this.settings.get('auto_approve_first_device'));
-
-    const device = await this.prisma.device.create({
-      data: {
-        userId,
-        deviceUid: info.deviceUid,
-        platform: info.platform,
-        model: info.model ?? null,
-        osVersion: info.osVersion ?? null,
-        appVersion: info.appVersion ?? null,
-        isRooted: info.isRooted,
-        isEmulator: info.isEmulator,
-        status: autoApprove ? 'APPROVED' : 'PENDING',
-        approvedAt: autoApprove ? new Date() : null,
-        remark: autoApprove ? 'Auto-approved first device' : null,
-        lastSeenAt: new Date(),
-      },
-    });
+    if (!registered) return device;
 
     await this.audit.logSafe({
       actorId: userId,
@@ -82,7 +74,6 @@ export class DeviceRegistrationService {
       after: { deviceUid: device.deviceUid, platform: device.platform, model: device.model, status: device.status, isRooted: device.isRooted, isEmulator: device.isEmulator },
       meta,
     });
-    // [P2] raise NEW_DEVICE alert here when the alerts module exists.
     return device;
   }
 }

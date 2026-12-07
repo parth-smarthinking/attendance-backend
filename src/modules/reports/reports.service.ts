@@ -7,13 +7,14 @@ import type { AuthUser } from '../../common/types/auth-user';
 import { dateOnly, dayBounds, monthRange, ymd } from '../../common/utils/time';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { AttendanceDayService } from '../attendance/core/attendance-day.service';
+import { PhaseTwoReportsService } from './phase-two-reports.service';
 import { orderReport, type ReportColumn, type ReportFilters, type ReportResult, type ReportRow, type ReportType } from './report-types';
 
 const hours = (minutes: number) => Math.round((minutes / 60) * 100) / 100;
 const MAX_DAYS = 366;
 
 /** Muster letters (W15). */
-const LETTER: Record<string, string> = { PRESENT: 'P', LATE: 'L', HALF_DAY: 'H', ABSENT: 'A', MISSED_CHECKOUT: 'M', WEEK_OFF: 'W', HOLIDAY: 'HO' };
+const LETTER: Record<string, string> = { PRESENT: 'P', LATE: 'L', HALF_DAY: 'H', ABSENT: 'A', MISSED_CHECKOUT: 'M', WEEK_OFF: 'W', HOLIDAY: 'HO', ON_LEAVE: 'LV' };
 
 /**
  * The six Phase 1 reports (RPT-01..06) with exactly the columns of BRD 8.2 W15.
@@ -26,6 +27,7 @@ export class ReportsService {
     private readonly prisma: PrismaService,
     private readonly scope: AccessScopeService,
     private readonly days: AttendanceDayService,
+    private readonly workflows: PhaseTwoReportsService,
   ) {}
 
   async run(type: ReportType, actor: AuthUser, f: ReportFilters, limit?: number): Promise<ReportResult> {
@@ -37,6 +39,11 @@ export class ReportsService {
       blocked: () => this.blocked(actor, f, previewLimit),
       punch_audit: () => this.punchAudit(actor, f, previewLimit),
       payroll: () => this.payroll(actor, f),
+      leave_register: () => this.workflows.leaveRegister(actor, f, this.range(f), previewLimit),
+      leave_balance: () => this.workflows.leaveBalance(actor, f, previewLimit),
+      regularization: () => this.workflows.regularization(actor, f, this.range(f), previewLimit),
+      overtime: () => this.workflows.overtime(actor, f, this.range(f), previewLimit),
+      alerts: () => this.workflows.alerts(actor, f, this.range(f), previewLimit),
     };
     const report = orderReport(await tasks[type](), f);
     return limit === undefined ? report : { ...report, rows: report.rows.slice(0, limit) };
@@ -177,15 +184,26 @@ export class ReportsService {
     const { users, byUser } = await this.monthData(actor, f, from, to);
     return {
       title: `Payroll summary ${month}`,
-      columns: cols([['emp_code', 'Emp code', 10], ['name', 'Name', 20], ['department', 'Department', 14], ['month_days', 'Month days', 8], ['working_days', 'Working days', 9], ['present', 'Present', 8], ['late', 'Late', 6], ['half_day', 'Half day', 8], ['absent', 'Absent', 7], ['week_off', 'Week off', 8], ['holiday', 'Holiday', 8], ['payable_days', 'Payable days', 9], ['total_hours', 'Total hours', 9], ['late_count', 'Late count', 9]]),
+      columns: cols([['emp_code', 'Emp code', 10], ['name', 'Name', 20], ['department', 'Department', 14], ['month_days', 'Month days', 8], ['working_days', 'Working days', 9], ['present', 'Present', 8], ['late', 'Late', 6], ['half_day', 'Half day', 8], ['absent', 'Absent', 7], ['week_off', 'Week off', 8], ['holiday', 'Holiday', 8], ['payable_days', 'Payable days', 9], ['total_hours', 'Total hours', 9], ['late_count', 'Late count', 9], ['paid_leave', 'Paid leave', 9], ['unpaid_leave', 'Unpaid leave', 9], ['approved_ot_hours', 'Approved OT hours', 12]]),
       rows: users.map((u) => {
-        const s = summarise(byUser.get(u.id) ?? []);
+        const days = byUser.get(u.id) ?? [];
+        const s = summarise(days);
+        let paid = 0, unpaid = 0, missingHalf = 0, approvedOt = 0;
+        for (const day of days) {
+          approvedOt += day.approvedOvertimeMinutes;
+          if (day.leaveRequest?.status !== 'APPROVED') continue;
+          const units = day.leaveRequest.isHalfDay ? 0.5 : 1;
+          if (day.leaveRequest.leaveType.isPaid) paid += units;
+          else unpaid += units;
+          if (day.status === 'HALF_DAY' && day.leaveRequest.isHalfDay && !day.checkInAt) missingHalf += 0.5;
+        }
         // Payable = Present + Late + (Half day x 0.5) + Week off + Holiday + Missed checkout (BRD W15; missed checkout is counted inside `present`)
-        const payable = s.present + s.late + s.halfDay * 0.5 + s.weekOff + s.holiday;
+        const payable = s.present + s.late + s.halfDay * 0.5 + s.weekOff + s.holiday + paid - missingHalf;
         return {
           emp_code: u.employeeCode, name: u.fullName, department: u.department?.name ?? '', month_days: n, working_days: n - s.weekOff - s.holiday,
           present: s.present, late: s.late, half_day: s.halfDay, absent: s.absent, week_off: s.weekOff, holiday: s.holiday,
           payable_days: Math.round(payable * 10) / 10, total_hours: hours(s.minutes), late_count: s.lateFlagged,
+          paid_leave: paid, unpaid_leave: unpaid, approved_ot_hours: hours(approvedOt),
         };
       }),
     };
@@ -209,7 +227,8 @@ export class ReportsService {
     });
     const days = await this.prisma.attendanceDay.findMany({
       where: { userId: { in: users.map((u) => u.id) }, attendanceDate: { gte: dateOnly(from), lte: dateOnly(to) } },
-      select: { userId: true, attendanceDate: true, status: true, workedMinutes: true, isLate: true },
+      select: { userId: true, attendanceDate: true, status: true, workedMinutes: true, isLate: true, checkInAt: true, approvedOvertimeMinutes: true,
+        leaveRequest: { select: { status: true, isHalfDay: true, leaveType: { select: { isPaid: true } } } } },
     });
     const byUser = new Map<string, typeof days>();
     for (const d of days) byUser.set(d.userId, [...(byUser.get(d.userId) ?? []), d]);

@@ -1,3 +1,4 @@
+import { AlertService } from '../alerts/alert.service';
 import { Injectable } from '@nestjs/common';
 import sharp from 'sharp';
 import { randomUUID } from 'node:crypto';
@@ -55,6 +56,7 @@ export interface PunchResult {
 export class PunchService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly alerts: AlertService,
     private readonly settings: SettingsService,
     private readonly geofence: GeofenceService,
     private readonly days: AttendanceDayService,
@@ -113,6 +115,7 @@ export class PunchService {
       } catch (err) {
         if (!(err instanceof Block)) throw err;
         await this.recordBlocked(actor.id, type, dto, device, meta, err, tx);
+        await this.alerts.observeBlock(tx, actor.id, err.reason, err.nearestSiteId ?? null);
         result = { error: { code: err.reason, message: err.message, ...(err.details && { details: err.details }) } };
       }
 
@@ -164,7 +167,7 @@ export class PunchService {
   private async checkFreshness(dto: PunchDto, now: Date, offline: boolean) {
     if (offline) {
       const age = now.getTime() - new Date(dto.location_time).getTime();
-      if (age > (await this.settings.get('offline_punch_max_age_h')) * 3_600_000) {
+      if (age > Math.min(12, await this.settings.get('offline_punch_max_age_h')) * 3_600_000) {
         throw new Block('OFFLINE_TOO_OLD', 'This offline punch is too old to sync');
       }
       const maxAge = await this.settings.get('max_location_age_s') * 1000;
@@ -216,11 +219,15 @@ export class PunchService {
   }
 
   private async checkWindowAndState(tx: Prisma.TransactionClient, type: PunchType, userId: string, now: Date, tz: string, offline: boolean): Promise<string> {
-    const open = await tx.attendanceDay.findFirst({ where: offline
-      ? { userId, checkInAt: { lte: now }, OR: [{ checkOutAt: null }, ...(type === 'CHECK_OUT' ? [{ isAutoCheckout: true }] : [])] }
-      : { userId, checkInAt: { not: null }, checkOutAt: null }, orderBy: { attendanceDate: 'desc' }, include: { leaveRequest: { select: { isHalfDay: true, halfDayPart: true } } } });
+    const open = await tx.attendanceDay.findFirst({
+      where: offline && type !== 'CHECK_IN' ? { userId, checkInAt: { lte: now } }
+        : { userId, checkInAt: { not: null }, checkOutAt: null, isFinalized: false },
+      orderBy: { attendanceDate: 'desc' }, include: { leaveRequest: { select: { isHalfDay: true, halfDayPart: true } } },
+    });
     if (type !== 'CHECK_IN') {
-      if (!open) throw new Block('NOT_CHECKED_IN', 'You have not checked in');
+      if (!open || open.checkOutAt && !(offline && type === 'CHECK_OUT' && open.isAutoCheckout)) {
+        throw new Block('NOT_CHECKED_IN', 'You have no open check-in for this punch');
+      }
       const afterMin = await this.settings.get('auto_checkout_after_min');
       if (open.shiftEndAt && now.getTime() > open.shiftEndAt.getTime() + afterMin * 60_000) {
         throw new Block('OUTSIDE_SHIFT_WINDOW', 'The time to check out has expired');
@@ -336,6 +343,7 @@ export class PunchService {
   /** POST /attendance/client-events: LOCATION_OFF / PERMISSION_DENIED / app-detected mock or root. */
   async clientEvent(actor: AuthUser, dto: ClientEventDto, meta: RequestMeta): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      await this.days.lockUser(tx, actor.id);
       const device = await this.boundDevice(tx, actor, meta);
       if (dto.event === 'DEVICE_COMPROMISED' && device && !device.isRooted && !device.isEmulator) {
         await tx.device.update({ where: { id: device.id }, data: { isRooted: true } });
@@ -346,6 +354,19 @@ export class PunchService {
         deviceUid: meta.deviceUid, deviceId: device?.id ?? null, isMocked: dto.event === 'MOCK_LOCATION' ? true : null,
         isRooted: dto.event === 'DEVICE_COMPROMISED' ? true : null, source: 'CLIENT', details: { ...(dto.details ?? {}), app_version: meta.appVersion }, ip: meta.ip,
       }, tx);
+      await this.alerts.observeBlock(tx, actor.id, dto.event, null);
+      if (dto.event === 'LOCATION_OFF' && device?.status === 'APPROVED' && !device.isRooted && !device.isEmulator) {
+        const open = await tx.attendanceDay.findFirst({
+          where: { userId: actor.id, checkInAt: { not: null }, checkOutAt: null, isFinalized: false,
+            user: { status: 'ACTIVE', isAttendanceTracked: true } }, orderBy: { attendanceDate: 'desc' },
+        });
+        const grace = await this.settings.get('auto_checkout_after_min');
+        if (open?.checkInAt && (!open.shiftEndAt || Date.now() <= +open.shiftEndAt + grace * 60_000)) {
+          await this.alerts.raise(tx, 'LOCATION_OFF_DURING_SHIFT', actor.id, {
+            siteId: open.checkInSiteId, dedupeSince: open.checkInAt, data: { attendance_day_id: open.id },
+          });
+        }
+      }
     });
   }
 

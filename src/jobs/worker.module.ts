@@ -8,6 +8,7 @@ import { PushModule } from '../infra/push/push.module';
 import { QueueModule } from '../infra/queue/queue.module';
 import { RedisModule } from '../infra/redis/redis.module';
 import { StorageModule } from '../infra/storage/storage.module';
+import { AlertDeliveryService } from '../modules/alerts/alert-delivery.service';
 import { AttendanceCoreModule } from '../modules/attendance/core/attendance-core.module';
 import { AuditModule } from '../modules/audit/audit.module';
 import { ReportsCoreModule } from '../modules/reports/reports-core.module';
@@ -43,6 +44,6 @@ import { SchedulerService } from './scheduler.service';
     AttendanceCoreModule,
     ReportsCoreModule,
   ],
-  providers: [MaintenanceService, AttendanceProcessor, ReportsProcessor, MaintenanceProcessor, SchedulerService],
+  providers: [AlertDeliveryService, MaintenanceService, AttendanceProcessor, ReportsProcessor, MaintenanceProcessor, SchedulerService],
 })
 export class WorkerModule {}

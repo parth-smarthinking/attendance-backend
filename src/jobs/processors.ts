@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { PushService, type ExpoReceiptJob } from '../infra/push/push.service';
 import { Jobs, Queues } from '../infra/queue/queues';
+import { AlertDeliveryService } from '../modules/alerts/alert-delivery.service';
 import { AttendanceJobsService } from '../modules/attendance/core/attendance-jobs.service';
 import { ReportExportService } from '../modules/reports/report-export.service';
 import { MaintenanceService } from './maintenance.service';
@@ -11,10 +12,11 @@ import { MaintenanceService } from './maintenance.service';
 @Processor(Queues.attendance)
 export class AttendanceProcessor extends WorkerHost {
   private readonly logger = new Logger('attendance-jobs');
-  constructor(private readonly jobs: AttendanceJobsService, private readonly push: PushService) { super(); }
+  constructor(private readonly jobs: AttendanceJobsService, private readonly push: PushService, private readonly alerts: AlertDeliveryService) { super(); }
 
   async process(job: Job): Promise<unknown> {
     switch (job.name) {
+      case Jobs.alertDelivery: return this.alerts.deliver();
       case Jobs.autoCheckout: return this.jobs.autoCheckout();
       case Jobs.dailyClose: return this.jobs.dailyClose();
       case Jobs.pushReceipts: return this.push.checkReceipts(job.data as ExpoReceiptJob);
@@ -43,6 +45,7 @@ export class MaintenanceProcessor extends WorkerHost {
     switch (job.name) {
       case Jobs.dataRetention: return this.maintenance.dataRetention();
       case Jobs.selfieCleanup: return this.maintenance.selfieCleanup();
+      case Jobs.pingRetention: return this.maintenance.locationPingRetention();
       case Jobs.tokenCleanup: return this.maintenance.tokenCleanup();
       default: return null;
     }

@@ -106,7 +106,7 @@ export class AttendanceJobsService {
       if (!day || !day.checkInAt || day.checkOutAt) return false;
       await this.applyAutoCheckout(tx, dayId);
       await tx.attendanceDay.update({ where: { id: dayId }, data: { isFinalized: ymd(day.attendanceDate) < today } });
-      await this.days.recompute(tx, dayId, { closed: true });
+      await this.days.recompute(tx, dayId, { closed: true, force: true });
       return true;
     });
   }

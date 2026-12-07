@@ -1,13 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { io } from 'socket.io-client';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
+import ExcelJS from 'exceljs';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { addDays, businessDateString, dateOnly, toDbTime } from '../src/common/utils/time';
+import { MaintenanceService } from '../src/jobs/maintenance.service';
+import { StorageService } from '../src/infra/storage/storage.service';
+import { SettingsService } from '../src/modules/settings/settings.service';
 import { PrismaService } from '../src/infra/prisma/prisma.service';
+import { DeviceRegistrationService } from '../src/modules/devices/device-registration.service';
+import { AlertDeliveryService } from '../src/modules/alerts/alert-delivery.service';
+import { PushService } from '../src/infra/push/push.service';
 import { TokenService } from '../src/modules/auth/token.service';
 import type { UserRole } from '../src/generated/prisma/client';
 import { resetDb } from './reset-db';
@@ -171,6 +180,182 @@ describe('Phase 2 workflows', () => {
     await req('stranger', 'post', `/overtime-requests/${pending.id}/approve`).send({}).expect(404);
     const result = await req('manager', 'post', `/overtime-requests/${pending.id}/approve`).send({ remark: 'Confirmed' }).expect(200);
     expect(result.body.data).toMatchObject({ status: 'APPROVED', approved_overtime_minutes: 60 });
+  });
+
+  it('accepts pings only during an open shift and scopes the live map to the manager team', async () => {
+    const userId = await create('tracker', 'EMPLOYEE', staff.manager.id, true);
+    const site = await db.site.findFirstOrThrow({ where: { name: 'HQ' } });
+    await db.userSite.create({ data: { userId, siteId: site.id } });
+    const point = await db.$queryRaw<{ lat: number; lng: number }[]>`
+      SELECT ST_Y(center::geometry) AS lat, ST_X(center::geometry) AS lng FROM sites WHERE id = ${site.id}::uuid`;
+    const ping = { ...point[0], accuracy_m: 5, location_enabled: true, is_mocked: false, captured_at: new Date().toISOString() };
+    await req('tracker', 'post', '/me/pings').send({ pings: [ping] }).expect(422);
+    await db.attendanceDay.create({ data: {
+      userId, attendanceDate: dateOnly(today), checkInAt: new Date(Date.now() - 30 * 60_000),
+      shiftEndAt: new Date(Date.now() + 60 * 60_000), checkInSiteId: site.id, status: 'PRESENT',
+    } });
+    expect((await req('tracker', 'post', '/me/pings').send({ pings: [ping, ping] }).expect(200)).body.data).toMatchObject({ accepted: 1, skipped: 1 });
+    const result = (await req('manager', 'get', '/live-map').expect(200)).body.data;
+    expect(result.users.find((row: { user: { id: string } }) => row.user.id === userId))
+      .toMatchObject({ latitude: ping.lat, longitude: ping.lng, inside: true, stale: false });
+    expect((await req('stranger', 'get', '/live-map').expect(200)).body.data.users).toEqual([]);
+  });
+
+  it('raises all six alerts, scopes decisions and inbox access, and fans out push', async () => {
+    const userId = staff.tracker.id;
+    const day = await db.attendanceDay.findFirstOrThrow({ where: { userId } });
+    const old = new Date(Date.now() - 20 * 60_000);
+    const newer = new Date(Date.now() - 8 * 60_000);
+    await db.locationPing.deleteMany({ where: { userId } });
+    const outside = { lat: 23.1, lng: 72.1, accuracy_m: 5, is_mocked: false, location_enabled: true };
+    await req('tracker', 'post', '/me/pings').send({ pings: [
+      { ...outside, captured_at: old.toISOString() }, { ...outside, captured_at: newer.toISOString() },
+    ] }).expect(200);
+    await req('tracker', 'post', '/me/pings').send({ pings: [
+      { location_enabled: false, is_mocked: false, captured_at: new Date().toISOString() },
+    ] }).expect(200);
+    const meta = { ip: null, requestId: null, userAgent: null, deviceUid: null, appVersion: null };
+    await app.get(DeviceRegistrationService).registerOnLogin(userId, {
+      deviceUid: randomUUID(), platform: 'ANDROID', isRooted: true, isEmulator: false,
+    }, meta);
+    for (let index = 0; index < 5; index++) {
+      await req('tracker', 'post', '/attendance/client-events').send({ event: 'MOCK_LOCATION', attempt_type: 'CHECK_IN' }).expect(204);
+    }
+    const alerts = (await req('manager', 'get', '/alerts?user_id=' + userId).expect(200)).body.data;
+    expect(alerts.map((alert: { alert_type: string }) => alert.alert_type).sort()).toEqual([
+      'DEVICE_COMPROMISED', 'LEFT_SITE', 'LOCATION_OFF_DURING_SHIFT', 'MOCK_LOCATION_ATTEMPT', 'NEW_DEVICE', 'REPEATED_BLOCKS',
+    ]);
+    const left = alerts.find((a: { alert_type: string }) => a.alert_type === 'LEFT_SITE');
+    expect(left.site_id).toBe(day.checkInSiteId);
+    await req('stranger', 'post', `/alerts/${left.id}/close`).send({ remark: 'Outside my team' }).expect(404);
+    await req('manager', 'post', `/alerts/${left.id}/acknowledge`).send({ remark: 'Reviewing' }).expect(200);
+    expect((await req('admin', 'post', `/alerts/${left.id}/close`).send({ remark: 'Reviewed' }).expect(200)).body.data.status).toBe('CLOSED');
+    expect((await req('worker', 'get', '/me/notifications').expect(200)).body.data.map((notice: { type: string }) => notice.type)).toEqual(
+      expect.arrayContaining(['LEAVE_DECIDED', 'REGULARIZATION_DECIDED', 'OVERTIME_DECIDED']),
+    );
+    const inbox = (await req('manager', 'get', '/me/notifications').expect(200)).body;
+    expect(inbox.unread_count).toBe(6);
+    await req('stranger', 'post', `/me/notifications/${inbox.data[0].id}/read`).expect(404);
+    await req('manager', 'post', `/me/notifications/${inbox.data[0].id}/read`).expect(200);
+    await db.device.create({ data: { userId: staff.manager.id, deviceUid: randomUUID(), platform: 'ANDROID',
+      status: 'APPROVED', pushToken: 'ExponentPushToken[phase2-test]' } });
+    await new AlertDeliveryService(db, app.get(PushService)).deliver(new Date(Date.now() + 60_000));
+    expect(app.get(PushService).sent.filter(message => message.to === 'ExponentPushToken[phase2-test]')).toHaveLength(6);
+  });
+
+  it('delivers live punch, alert and throttled ping events only to authorized viewers', async () => {
+    await app.listen(0, '127.0.0.1');
+    const port = (app.getHttpServer().address() as AddressInfo).port;
+    const connect = (as: string) => io(`http://127.0.0.1:${port}/live`, {
+      auth: { token: staff[as].token }, transports: ['websocket'], reconnection: false, autoConnect: false,
+    });
+    const manager = connect('manager'), stranger = connect('stranger'), employee = connect('tracker');
+    const watched = ['punch.created', 'alert.created', 'ping.received'] as const;
+    const received: string[] = [], hidden: string[] = [];
+    for (const event of watched) {
+      manager.on(event, data => { if (data.user_id === staff.tracker.id) received.push(event); });
+      stranger.on(event, () => hidden.push(event));
+    }
+    const open = (client: typeof manager) => new Promise<void>((resolve, reject) => {
+      client.once('connect', resolve).once('connect_error', reject).connect();
+    });
+    try {
+      await expect(open(employee)).rejects.toThrow('Unauthorized');
+      await Promise.all([open(manager), open(stranger)]);
+      const userId = staff.tracker.id;
+      const day = await db.attendanceDay.findFirstOrThrow({ where: { userId } });
+      await db.locationPingLiveWindow.deleteMany({ where: { userId } });
+      await db.$transaction(async tx => {
+        await tx.punch.create({ data: { userId, attendanceDayId: day.id, punchType: 'CHECK_IN', source: 'REGULARIZATION' } });
+        await tx.alert.create({ data: { userId, alertType: 'NEW_DEVICE', severity: 'LOW', message: 'Live update' } });
+        for (let i = 0; i < 2; i++) {
+          await tx.locationPing.create({ data: { userId, attendanceDayId: day.id, locationEnabled: false, capturedAt: new Date(Date.now() + i) } });
+        }
+      });
+      await expect.poll(() => received.length).toBe(3);
+      expect(received.sort()).toEqual([...watched].sort());
+      expect(hidden).toEqual([]);
+    } finally {
+      manager.close();
+      stranger.close();
+      employee.close();
+    }
+  });
+
+  it('previews and exports all workflow reports with team scope and payroll leave and overtime totals', async () => {
+    const worker = staff.worker.id;
+    const year = Number(start.slice(0, 4));
+    const paid = await db.leaveType.findUniqueOrThrow({ where: { code: 'CL' } });
+    const unpaid = (await req('admin', 'post', '/leave-types').send({ code: 'LWP', name: 'Unpaid leave', is_paid: false, yearly_quota: 3 }).expect(201)).body.data;
+    for (const [leaveType, date, half] of [[paid.id, start, false], [unpaid.id, addDays(start, 2), true]] as const) {
+      const row = (await req('worker', 'post', '/me/leave-requests').send({
+        leave_type_id: leaveType, from_date: date, to_date: date, reason: 'Payroll report fixture',
+        ...(half && { is_half_day: true, half_day_part: 'FIRST_HALF' }),
+      }).expect(201)).body.data;
+      await req('manager', 'post', `/leave-requests/${row.id}/approve`).send({}).expect(200);
+    }
+
+    const from = addDays(today, -7), to = addDays(start, 2);
+    const reports = [
+      ['leave-register', 'leave_register', { from, to, user_id: worker }, 'Leave type'],
+      ['leave-balance', 'leave_balance', { year, user_id: worker }, 'Balance'],
+      ['regularization', 'regularization', { from, to, user_id: worker }, 'Requested in'],
+      ['overtime', 'overtime', { from, to, user_id: worker }, 'Approved OT minutes'],
+      ['alerts', 'alerts', { from, to, user_id: staff.tracker.id }, 'Acknowledged by'],
+    ] as const;
+    for (const [path, type, filters, header] of reports) {
+      const query = new URLSearchParams(Object.entries(filters).map(([key, value]) => [key, String(value)]));
+      expect((await req('manager', 'get', `/reports/${path}?${query}`).expect(200)).body.data.rows.length).toBeGreaterThan(0);
+      expect((await req('stranger', 'get', `/reports/${path}?${query}`).expect(200)).body.data.rows).toEqual([]);
+      const file = await req('manager', 'post', '/reports/export').send({ report_type: type, format: 'XLSX', filters })
+        .buffer().parse((response, callback) => {
+          const parts: Buffer[] = [];
+          response.on('data', part => parts.push(part));
+          response.on('end', () => callback(null, Buffer.concat(parts)));
+        }).expect(200);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(file.body);
+      expect(workbook.worksheets[0].getRow(1).values).toContain(header);
+    }
+
+    const leaveMonths = new Set([start.slice(0, 7), to.slice(0, 7)]);
+    let paidTotal = 0, unpaidTotal = 0;
+    for (const month of leaveMonths) {
+      const rows = (await req('manager', 'get', `/reports/payroll?month=${month}`).expect(200)).body.data.rows;
+      const row = rows.find((entry: { emp_code: string }) => entry.emp_code === 'WORKER');
+      paidTotal += row.paid_leave;
+      unpaidTotal += row.unpaid_leave;
+    }
+    expect([paidTotal, unpaidTotal]).toEqual([1, .5]);
+    const otRows = (await req('manager', 'get', `/reports/payroll?month=${addDays(today, -2).slice(0, 7)}`).expect(200)).body.data.rows;
+    expect(otRows.find((row: { emp_code: string }) => row.emp_code === 'WORKER').approved_ot_hours).toBe(1);
+  });
+
+  it('carries forward capped unused leave and maintains the monthly ping partitions', async () => {
+    const leaveType = (await req('admin', 'post', '/leave-types').send({
+      code: 'CARRY', name: 'Carry forward leave', yearly_quota: 10, carry_forward_max: 4,
+    }).expect(201)).body.data;
+    const user_id = staff.worker.id;
+    const year = Number(today.slice(0, 4));
+    await req('admin', 'post', '/leave-balances/adjust').send({
+      user_id, leave_type_id: leaveType.id, year, days: -2, reason: 'Opening year adjustment',
+    }).expect(200);
+    const balance = (await req('worker', 'get', `/me/leave-balances?year=${year + 1}&leave_type_id=${leaveType.id}`).expect(200)).body.data;
+    expect(balance).toMatchObject([{ opening: 4, credited: 10, balance: 14 }]);
+
+    const [old] = await db.$queryRaw<{ id: bigint }[]>`
+      INSERT INTO location_pings (user_id, location_enabled, captured_at, received_at)
+      VALUES (${staff.tracker.id}::uuid, false, now() - interval '91 days', now() - interval '91 days') RETURNING id`;
+    const [future] = await db.$queryRaw<{ id: bigint; received_at: Date }[]>`
+      INSERT INTO location_pings (user_id, location_enabled, captured_at, received_at)
+      VALUES (${staff.tracker.id}::uuid, false, now(), date_trunc('month', now()) + interval '3 months 1 day') RETURNING id, received_at`;
+    await db.$executeRaw`SELECT ensure_location_ping_partitions(3)`;
+    const [moved] = await db.$queryRaw<{ partition_name: string }[]>`
+      SELECT tableoid::regclass::text AS partition_name FROM location_pings WHERE id = ${future.id} AND received_at = ${future.received_at}`;
+    expect(moved.partition_name).toMatch(/^location_pings_\d{4}_\d{2}$/);
+    const jobs = new MaintenanceService(db, app.get(StorageService), app.get(SettingsService));
+    await jobs.locationPingRetention();
+    expect(await db.locationPing.count({ where: { id: old.id } })).toBe(0);
   });
 
 });

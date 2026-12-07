@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsISO8601, IsLatitude, IsLongitude, IsNumber, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsISO8601, IsLatitude, IsLongitude, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { ToBoolean } from '../../../common/dto/query';
 
 /** BRD 7.3 POST /attendance/check-in | check-out (multipart/form-data; the selfie is the `selfie` file). */
@@ -28,5 +28,7 @@ export class ClientEventDto {
 }
 
 export class OfflinePunchDto extends PunchDto {
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/) declare location_time: string;
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/) declare device_time: string;
   @IsEnum({ CHECK_IN: 'CHECK_IN', CHECK_OUT: 'CHECK_OUT' }) punch_type!: 'CHECK_IN' | 'CHECK_OUT';
 }

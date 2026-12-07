@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
+import { LiveGateway } from './modules/live/live.gateway';
 import { AppModule } from './app.module';
 import { PrismaService } from './infra/prisma/prisma.service';
 import { Queues } from './infra/queue/queues';
@@ -31,6 +32,7 @@ describe('AppModule wiring', () => {
   it('resolves every provider and exposes every Phase 1 route of BRD section 7', async () => {
     const queue = { add: async () => ({}), upsertJobScheduler: async () => ({}) };
     const mod = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(LiveGateway).useValue({})
       .overrideProvider(PrismaService).useValue({ $connect: async () => {}, $disconnect: async () => {} })
       .overrideProvider(REDIS).useValue({ quit: async () => {}, ping: async () => 'PONG' })
       .overrideProvider(StorageService).useValue({ healthy: async () => true })

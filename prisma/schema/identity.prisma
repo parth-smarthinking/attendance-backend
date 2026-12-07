@@ -76,6 +76,7 @@ model User {
   overtimeRequests       OvertimeRequest[]       @relation("OtRequester")
   overtimeApprovals      OvertimeRequest[]       @relation("OtApprover")
   locationPings          LocationPing[]
+  pingLiveWindow         LocationPingLiveWindow?
   alerts                 Alert[]                 @relation("AlertUser")
   alertsAcknowledged     Alert[]                 @relation("AlertAcker")
   notifications          Notification[]

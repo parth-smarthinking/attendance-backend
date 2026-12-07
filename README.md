@@ -14,7 +14,8 @@ NestJS 12 · Prisma 7 · PostgreSQL 16 + PostGIS 3 · Redis 7 · BullMQ · MinIO
 | Database, effective-dated shifts, and punch retry records | done, see [docs/database.md](docs/database.md) |
 | Auth: OTP login, device binding, RS256 JWT, refresh rotation, web login + optional OTP | done, see [docs/auth.md](docs/auth.md) |
 | Phase 1 APIs (BRD 7): departments, shifts, holidays, sites, users + CSV import, devices, settings, audit, files, punches (5.1), status engine (5.3), mobile + admin attendance, dashboard, reports + XLSX/PDF export, scheduled jobs (7.9) | API and worker implemented. See tests and deployment below. |
-| Phase 2 / 3 modules (leave, regularization, overtime, tracking, face, ...) | planned; each has a README in `src/modules/*` |
+| Phase 2 workflows (BRD 9) | Backend API and worker implemented. See the contracts below. |
+| Phase 3 automation and integrations (BRD 10) | Planned. |
 | Nightly PostgreSQL and MinIO backup | `scripts/db-backup.sh` and `scripts/db-restore.sh` |
 | Decisions where the BRD is silent | [docs/assumptions.md](docs/assumptions.md) |
 
@@ -71,6 +72,24 @@ The e2e suite recreates the test database, flushes the named Redis database, and
 - `POST /api/v1/users/import/validate` takes the same multipart file as `POST /api/v1/users/import` and returns the first 20 rows and validation results without saving.
 - Append `/export` to the Today board, attendance, punches, blocked attempts, users, devices, sites, shifts, holidays, departments, or audit list path for filtered XLSX. The existing report export endpoints also support PDF and queue reports over 5,000 rows.
 - Shift rule changes apply on the next business date. For the week-off override, `null` inherits the shift weekdays and `[]` means the user has no day off in that weekly pattern.
+
+## Phase 2 backend contracts
+
+| Workflow | API paths under `/api/v1` |
+|----------|--------------------------|
+| Leave | `/leave-types`, `/me/leave-balances`, `/me/leave-requests`, `/leave-requests`, `/leave-balances`, `/leave-balances/adjust` |
+| Attendance corrections | `/me/regularizations`, `/regularizations` |
+| Offline sync and breaks | `/attendance/sync`, `/attendance/break-out`, `/attendance/break-in` |
+| Overtime | `/overtime-requests` |
+| Location and live map | `/me/pings`, `/live-map` |
+| Alerts and inbox | `/alerts`, `/me/notifications`, `/me/notifications/:id/read` |
+| Reports | `/reports/leave-register`, `/reports/leave-balance`, `/reports/regularization`, `/reports/overtime`, `/reports/alerts`, `/reports/payroll` |
+
+- Send offline sync as multipart with a `punches` JSON array, up to 20 items. Each item uses the normal punch fields plus `punch_type`. Attach each selfie as `selfie_<zero-based index>`. Reuse its original UUID and capture times on retry. The response retains array order and returns a success or error for each item.
+- Submit one to 50 background pings while the attendance session is open. Android supplies `captured_at` with an offset. A location-disabled ping can omit coordinates. `GET /me/today` returns the ping interval and offline age limit in `limits`.
+- Connect Socket.IO to namespace `/live` on the WebSocket transport at `/socket.io/`. Supply the access token as `auth.token`. The events `punch.created`, `alert.created` and `ping.received` carry `id` and `user_id`. Refetch the affected API view on the event or after reconnecting. Open connections expire with their access token.
+- Apply the database migrations and start the worker for push alert delivery and ping retention. The Socket.IO feed uses a dedicated PostgreSQL connection and needs a direct database connection or a session-mode pool.
+- The Android client owns the encrypted offline queue and background GPS. The web client owns the live-map display and Socket.IO subscription.
 
 ## On-premises deployment
 

@@ -3,10 +3,10 @@
 PostgreSQL 16 + PostGIS 3. Source of truth: `prisma/schema/*.prisma` plus the
 hand-written SQL in `prisma/migrations/20261204000000_baseline/migration.sql`.
 
-**All three phases are designed now and created by the baseline migration.**
-Phase 2/3 tables stay empty until those features ship. This follows the BRD's
-own promise that "no Phase 1 table is restructured" and means the mobile app,
-admin web and reports are built against the final column set from day one.
+The baseline creates the workflow tables used by Phases 1 and 2 and the
+tables reserved for Phase 3. The Phase 2 live-events migration adds
+`location_ping_live_windows` to rate-limit socket notifications across API
+replicas and adds PostgreSQL triggers for committed punch, alert and ping inserts.
 
 ## Conventions (BRD section 6)
 
@@ -17,7 +17,7 @@ admin web and reports are built against the final column set from day one.
 - snake_case in the DB, camelCase in TypeScript (`@map`).
 - Geometry: `geography(Point|Polygon, 4326)`, read and written with parameterised raw SQL.
 
-## Tables by phase (28)
+## Tables by phase
 
 | # | Table | Phase | Purpose | BRD |
 |---|-------|-------|---------|-----|
@@ -49,6 +49,7 @@ admin web and reports are built against the final column set from day one.
 | 26 | api_clients | P3 | Payroll/HRMS API keys (hashed) | 10.2 |
 | 27 | webhooks | P3 | Outgoing webhooks | 10.2 |
 | 28 | webhook_deliveries | P3 | Delivery log + retries | 10.2 |
+| 29 | location_ping_live_windows | P2 | Last live ping event per employee | 9.3 |
 
 (+ `location_pings_YYYY_MM` / `location_pings_default` partitions and
 `_prisma_migrations`.)

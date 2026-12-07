@@ -16,6 +16,8 @@ import { QueueModule } from './infra/queue/queue.module';
 import { RedisModule } from './infra/redis/redis.module';
 import { SmsModule } from './infra/sms/sms.module';
 import { StorageModule } from './infra/storage/storage.module';
+import { LiveGateway } from './modules/live/live.gateway';
+import { AlertsModule } from './modules/alerts/alerts.module';
 import { AttendanceModule } from './modules/attendance/attendance.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -26,6 +28,7 @@ import { FilesModule } from './modules/files/files.module';
 import { HealthModule } from './modules/health/health.module';
 import { HolidaysModule } from './modules/holidays/holidays.module';
 import { RegularizationModule } from './modules/regularization/regularization.module';
+import { TrackingModule } from './modules/tracking/tracking.module';
 import { OvertimeModule } from './modules/overtime/overtime.module';
 import { LeaveModule } from './modules/leave/leave.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -99,8 +102,11 @@ import { UsersModule } from './modules/users/users.module';
     LeaveModule,
     RegularizationModule,
     OvertimeModule,
+    TrackingModule,
+    AlertsModule,
   ],
   providers: [
+    LiveGateway,
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     // Order matters: authenticate first so the throttler can limit per user (BRD 7.1).
     { provide: APP_GUARD, useClass: JwtAuthGuard },

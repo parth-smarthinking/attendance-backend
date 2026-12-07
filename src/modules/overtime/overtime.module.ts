@@ -78,6 +78,11 @@ class OvertimeController {
         where: { id }, data: { status, approverId: actor.id, approverRemark: remark?.trim(), decidedAt: new Date() }, include,
       });
       await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: status, entityType: 'overtime_request', entityId: id, before: view(before), after: view(after), reason: remark?.trim(), meta }, tx);
+      await tx.notification.create({ data: {
+        userId: before.userId, type: 'OVERTIME_DECIDED', title: 'Overtime request updated',
+        body: status === 'APPROVED' ? 'Your overtime was approved.' : 'Your overtime was rejected.',
+        data: { overtime_request_id: id, status },
+      } });
       return view(after);
     });
   }

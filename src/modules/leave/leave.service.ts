@@ -221,6 +221,11 @@ export class LeaveService {
         status: action, days: total, ...(action !== 'CANCELLED' && { approverId: actor.id, approverRemark: reason ?? null }), decidedAt: new Date(),
       }, include });
       await this.audit.log({ actorId: actor.id, actorRole: actor.role, action, entityType: 'leave_request', entityId: id, before: requestDto(before), after: requestDto(row), reason, meta }, tx);
+      if (action !== 'CANCELLED') await tx.notification.create({ data: {
+        userId: before.userId, type: 'LEAVE_DECIDED', title: 'Leave request updated',
+        body: action === 'APPROVED' ? 'Your leave request was approved.' : 'Your leave request was rejected.',
+        data: { leave_request_id: id, status: action },
+      } });
       return requestDto(row);
     }, { timeout: 30_000 });
   }

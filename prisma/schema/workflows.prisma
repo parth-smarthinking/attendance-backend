@@ -148,6 +148,7 @@ model LocationPing {
 
   @@id([id, receivedAt])
   @@index([userId, capturedAt(sort: Desc)])
+  @@index([attendanceDayId, capturedAt(sort: Desc)], map: "location_pings_day_captured_idx")
   @@index([location], map: "location_pings_location_gist", type: Gist)
   @@map("location_pings")
 }
@@ -199,4 +200,12 @@ model Notification {
 
   @@index([userId, createdAt(sort: Desc)])
   @@map("notifications")
+}
+
+model LocationPingLiveWindow {
+  userId    String   @id @map("user_id") @db.Uuid
+  emittedAt DateTime @map("emitted_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("location_ping_live_windows")
 }

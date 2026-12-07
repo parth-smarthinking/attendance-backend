@@ -48,6 +48,23 @@ export class MaintenanceService {
     return total;
   }
 
+  async locationPingRetention(now = new Date()) {
+    const cutoff = new Date(+now - 90 * 86_400_000);
+    await this.prisma.$executeRaw`SELECT ensure_location_ping_partitions(2)`;
+    await this.prisma.$executeRaw`SELECT drop_expired_location_ping_partitions(${cutoff})`;
+    let count = 0;
+    for (;;) {
+      const deleted = await this.prisma.$executeRaw`
+        DELETE FROM location_pings WHERE (id, received_at) IN (
+          SELECT id, received_at FROM location_pings WHERE received_at < ${cutoff}
+          ORDER BY received_at LIMIT 10000
+        )`;
+      count += deleted;
+      if (!deleted) break;
+    }
+    return count;
+  }
+
   async dataRetention(now = new Date()): Promise<{ blocked: number; audit: number; days: number; punches: number }> {
     const timezone = await this.settings.get('timezone');
     const businessDate = dateOnly(businessDateString(now, timezone));

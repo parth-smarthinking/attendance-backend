@@ -1,8 +1,8 @@
 import { IsISO8601 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { IsArray, IsEnum, IsObject, IsOptional, IsUUID, Matches } from 'class-validator';
+import { IsArray, IsEnum, IsInt, IsObject, IsOptional, IsUUID, Matches, Max, Min } from 'class-validator';
 import { PageQueryDto } from '../../../common/dto/pagination.dto';
-import { BlockReason } from '../../../generated/prisma/client';
+import { AlertStatus, AlertType, BlockReason, RequestStatus } from '../../../generated/prisma/client';
 import { ToList, YM, YMD } from '../../../common/dto/query';
 import { REPORT_TYPES, type ReportType } from '../report-types';
 
@@ -35,6 +35,30 @@ export class PunchAuditReportQuery extends RangeReportQuery {
 export class PayrollReportQuery extends PageQueryDto {
   @Matches(YM, { message: 'month must be YYYY-MM' }) month!: string;
   @IsOptional() @IsUUID() department_id?: string;
+}
+
+export class WorkflowReportQuery extends RangeReportQuery {
+  @IsOptional() @IsUUID() user_id?: string;
+  @IsOptional() @IsUUID() site_id?: string;
+  @IsOptional() @IsEnum(RequestStatus) status?: RequestStatus;
+}
+
+export class LeaveRegisterReportQuery extends WorkflowReportQuery {
+  @IsOptional() @IsUUID() leave_type_id?: string;
+}
+
+export class LeaveBalanceReportQuery extends PageQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(2000) @Max(2200) year?: number;
+  @IsOptional() @IsUUID() user_id?: string;
+  @IsOptional() @IsUUID() department_id?: string;
+  @IsOptional() @IsUUID() leave_type_id?: string;
+}
+
+export class AlertsReportQuery extends RangeReportQuery {
+  @IsOptional() @IsUUID() user_id?: string;
+  @IsOptional() @IsUUID() site_id?: string;
+  @IsOptional() @IsEnum(AlertStatus) alert_status?: AlertStatus;
+  @IsOptional() @IsEnum(AlertType) alert_type?: AlertType;
 }
 
 export class ExportReportDto {
