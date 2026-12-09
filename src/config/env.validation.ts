@@ -52,6 +52,13 @@ export const envSchema = z
     /** console = log the push (development), expo = Expo push service */
     EXPO_ACCESS_TOKEN: z.string().optional().transform((v) => v || undefined),
     PUSH_PROVIDER: z.enum(['console', 'expo']).default('console'),
+
+    /** [P3] base64 of 32 random bytes; encrypts webhook secrets and face embeddings (FACE-05). Required in production. */
+    DATA_ENCRYPTION_KEY: z.string().optional().transform((v) => v || undefined)
+      .refine((v) => v === undefined || Buffer.from(v, 'base64').length === 32, 'DATA_ENCRYPTION_KEY must be 32 bytes, base64 encoded'),
+    /** [P3] base URL of the face-recognition service (FACE-02); empty = face enrolment is unavailable */
+    FACE_SERVICE_URL: z.string().url().optional().or(z.literal('').transform(() => undefined)),
+    FACE_SERVICE_TOKEN: z.string().optional().transform((v) => v || undefined),
   })
   .superRefine((env, ctx) => {
     const hasPriv = env.JWT_PRIVATE_KEY_PATH || env.JWT_PRIVATE_KEY_B64;
@@ -67,6 +74,9 @@ export const envSchema = z
       for (const key of ['MSG91_AUTH_KEY', 'MSG91_OTP_TEMPLATE_ID'] as const) {
         if (!env[key]?.trim()) ctx.addIssue({ code: 'custom', message: 'Required for MSG91', path: [key] });
       }
+    }
+    if (env.NODE_ENV === 'production' && !env.DATA_ENCRYPTION_KEY) {
+      ctx.addIssue({ code: 'custom', message: 'DATA_ENCRYPTION_KEY is required in production', path: ['DATA_ENCRYPTION_KEY'] });
     }
     if (env.NODE_ENV === 'production' && env.SMS_PROVIDER === 'console') {
       ctx.addIssue({

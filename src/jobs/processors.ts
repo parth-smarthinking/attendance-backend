@@ -6,6 +6,7 @@ import { Jobs, Queues } from '../infra/queue/queues';
 import { AlertDeliveryService } from '../modules/alerts/alert-delivery.service';
 import { AttendanceJobsService } from '../modules/attendance/core/attendance-jobs.service';
 import { ReportExportService } from '../modules/reports/report-export.service';
+import { WebhookDeliveryService } from '../modules/integrations/webhook-delivery.service';
 import { MaintenanceService } from './maintenance.service';
 
 /** BRD 7.9: attendance jobs (auto-checkout, daily-close, reminders). The bodies live in AttendanceJobsService. */
@@ -48,6 +49,19 @@ export class MaintenanceProcessor extends WorkerHost {
       case Jobs.pingRetention: return this.maintenance.locationPingRetention();
       case Jobs.tokenCleanup: return this.maintenance.tokenCleanup();
       default: return null;
+    }
+  }
+}
+
+/** [P3] INT-02 webhook delivery, on its own queue so a slow receiver never delays attendance jobs. */
+@Processor(Queues.integrations)
+export class IntegrationsProcessor extends WorkerHost {
+  constructor(private readonly webhooks: WebhookDeliveryService) { super(); }
+
+  async process(job: Job): Promise<unknown> {
+    switch (job.name) {
+      case Jobs.webhookDelivery: return this.webhooks.deliver();
+      default: throw new Error(`Unknown integrations job ${job.name}`);
     }
   }
 }

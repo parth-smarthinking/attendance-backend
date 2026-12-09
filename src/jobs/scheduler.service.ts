@@ -12,6 +12,7 @@ export class SchedulerService implements OnApplicationBootstrap {
   constructor(
     @InjectQueue(Queues.attendance) private readonly attendance: Queue,
     @InjectQueue(Queues.maintenance) private readonly maintenance: Queue,
+    @InjectQueue(Queues.integrations) private readonly integrations: Queue,
     private readonly settings: SettingsService,
   ) {}
 
@@ -27,6 +28,7 @@ export class SchedulerService implements OnApplicationBootstrap {
     await this.maintenance.upsertJobScheduler(Jobs.dataRetention, { pattern: '0 3 * * *', tz }, { name: Jobs.dataRetention });
     await this.maintenance.upsertJobScheduler(Jobs.pingRetention, { pattern: '15 3 * * *', tz }, { name: Jobs.pingRetention });
     await this.maintenance.upsertJobScheduler(Jobs.tokenCleanup, { pattern: '30 3 * * *', tz }, { name: Jobs.tokenCleanup });
+    await this.integrations.upsertJobScheduler(Jobs.webhookDelivery, { every: 30_000 }, { name: Jobs.webhookDelivery, opts: { attempts: 1 } });
     this.logger.log(`Scheduled repeatable jobs (timezone ${tz})`);
   }
 }

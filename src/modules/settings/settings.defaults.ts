@@ -34,6 +34,7 @@ export const SETTING_DEFAULTS = {
   // ---- Phase 3 (BRD 10.1)
   face_match_threshold: { value: 0.6, description: 'Face similarity below this blocks the punch' },
   face_suspicious_below: { value: 0.7, description: 'Face similarity below this (but above threshold) flags SUSPICIOUS' },
+  face_liveness_min: { value: 0.5, description: 'Liveness score below this rejects a face photo as a photo of a photo or screen' },
 } as const;
 
 export type SettingKey = keyof typeof SETTING_DEFAULTS;

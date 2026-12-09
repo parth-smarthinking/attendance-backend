@@ -100,7 +100,7 @@ const RANGES: Partial<Record<SettingKey, [number, number]>> = {
   auto_checkout_after_min: [0, 1440], phone_time_diff_flag_min: [1, 1440], selfie_retention_days: [1, 3650],
   otp_expiry_s: [60, 1800], otp_max_attempts: [1, 10], regularization_window_days: [1, 60], regularization_per_month: [0, 31],
   overtime_min_threshold: [0, 600], ping_interval_min: [1, 120], outside_tolerance_min: [1, 240], offline_punch_max_age_h: [1, 72],
-  repeated_blocks_threshold: [1, 100], face_match_threshold: [0, 1], face_suspicious_below: [0, 1],
+  repeated_blocks_threshold: [1, 100], face_match_threshold: [0, 1], face_suspicious_below: [0, 1], face_liveness_min: [0, 1],
 };
 
 /** Returns an error message, or null when `value` is acceptable for `key`. */
@@ -112,7 +112,7 @@ export function validateSetting(key: string, value: unknown): string | null {
     if (typeof value !== 'number' || !Number.isFinite(value)) return 'Must be a number';
     const [min, max] = RANGES[key as SettingKey] ?? [0, Number.MAX_SAFE_INTEGER];
     if (value < min || value > max) return `Must be between ${min} and ${max}`;
-    const integer = !['face_match_threshold', 'face_suspicious_below'].includes(key);
+    const integer = !['face_match_threshold', 'face_suspicious_below', 'face_liveness_min'].includes(key);
     return integer && !Number.isInteger(value) ? 'Must be a whole number' : null;
   }
   if (key === 'privacy_policy_url') {
