@@ -3,6 +3,7 @@ export const Queues = {
   attendance: 'attendance',
   reports: 'reports',
   maintenance: 'maintenance',
+  integrations: 'integrations', // [P3]
 } as const;
 
 export const Jobs = {
@@ -17,4 +18,5 @@ export const Jobs = {
   dataRetention: 'data-retention',
   selfieCleanup: 'selfie-cleanup',
   tokenCleanup: 'refresh-token-cleanup',
+  webhookDelivery: 'webhook-delivery', // [P3] INT-02
 } as const;

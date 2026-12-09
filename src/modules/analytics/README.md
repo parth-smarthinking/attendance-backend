@@ -1,11 +1,16 @@
 # analytics module  [P3]
 
-**Status:** planned. Generated in the API phase after the foundation review.
+**Status:** built.
 
-12-month attendance %, late trend, blocked trend, department comparison.
+`GET /analytics/overview?from=&to=&department_id=&site_id=` (Admin: everyone, Manager: own team). Default range:
+the last 12 calendar months up to today; at most 400 days.
+
+Returns `summary`, `monthly` (one row per month, empty months included), `departments` and `blocked_by_reason`.
+
+- attendance % = (present + late + missed check-out + half day x 0.5) / working days, where working days leave out
+  week off, holiday and approved leave
+- late % = days flagged late / days attended
+- blocked attempts are counted by month in the business timezone
 
 - **BRD requirements:** ANL-01
-- **Endpoints:** BRD 10.3: GET /analytics/overview
-- **Tables:** reads only
-
-Layout when built: `analytics.module.ts`, `analytics.controller.ts`, `analytics.service.ts`, `dto/`, `*.spec.ts`.
+- **Tables:** reads attendance_days, blocked_attempts, users, departments

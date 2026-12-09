@@ -35,6 +35,7 @@ export const ErrorCodes = {
   RATE_LIMITED: HttpStatus.TOO_MANY_REQUESTS,
   OTP_LOCKED: HttpStatus.TOO_MANY_REQUESTS,
   INTERNAL_ERROR: HttpStatus.INTERNAL_SERVER_ERROR,
+  SERVICE_UNAVAILABLE: HttpStatus.SERVICE_UNAVAILABLE, // [P3] face service not configured or not answering
 } as const satisfies Record<string, number>;
 
 export type ErrorCode = keyof typeof ErrorCodes;

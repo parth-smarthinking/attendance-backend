@@ -13,8 +13,9 @@ import { AttendanceCoreModule } from '../modules/attendance/core/attendance-core
 import { AuditModule } from '../modules/audit/audit.module';
 import { ReportsCoreModule } from '../modules/reports/reports-core.module';
 import { SettingsModule } from '../modules/settings/settings.module';
+import { WebhookDeliveryService } from '../modules/integrations/webhook-delivery.service';
 import { MaintenanceService } from './maintenance.service';
-import { AttendanceProcessor, MaintenanceProcessor, ReportsProcessor } from './processors';
+import { AttendanceProcessor, IntegrationsProcessor, MaintenanceProcessor, ReportsProcessor } from './processors';
 import { SchedulerService } from './scheduler.service';
 
 /**
@@ -44,6 +45,6 @@ import { SchedulerService } from './scheduler.service';
     AttendanceCoreModule,
     ReportsCoreModule,
   ],
-  providers: [AlertDeliveryService, MaintenanceService, AttendanceProcessor, ReportsProcessor, MaintenanceProcessor, SchedulerService],
+  providers: [AlertDeliveryService, MaintenanceService, WebhookDeliveryService, AttendanceProcessor, ReportsProcessor, MaintenanceProcessor, IntegrationsProcessor, SchedulerService],
 })
 export class WorkerModule {}
