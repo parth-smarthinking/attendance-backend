@@ -3,7 +3,7 @@ import { PageQueryDto } from '../../../common/dto/pagination.dto';
 
 export class ListDevicesQuery extends PageQueryDto {
   @IsOptional() @IsEnum(['PENDING', 'APPROVED', 'REJECTED', 'REVOKED']) status?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'REVOKED';
-  @IsOptional() @IsEnum(['ANDROID', 'IOS']) platform?: 'ANDROID' | 'IOS';
+  @IsOptional() @IsEnum(['ANDROID', 'IOS', 'WEB']) platform?: 'ANDROID' | 'IOS' | 'WEB';
   @IsOptional() @IsUUID() user_id?: string;
 }
 

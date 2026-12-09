@@ -23,13 +23,13 @@ export class OtpSendDto {
 }
 
 export class DeviceInfoDto {
-  @ApiProperty({ description: 'Android ID or iOS identifierForVendor' })
+  @ApiProperty({ description: 'Android ID, iOS identifierForVendor, or a browser-generated ID for WEB' })
   @IsString()
   @IsNotEmpty()
   @MaxLength(128)
   device_uid: string;
 
-  @ApiProperty({ enum: Platform })
+  @ApiProperty({ enum: Platform, description: 'WEB = employee web portal in a browser' })
   @IsEnum(Platform)
   platform: Platform;
 

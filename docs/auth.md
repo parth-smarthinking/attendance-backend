@@ -19,7 +19,10 @@ Status: **built and covered by `test/auth.e2e-spec.ts` (16 tests, real Postgres 
 `POST /auth/login/otp` is not in the BRD; it is how "optional OTP to mobile as
 second factor" (AUTH-06) is completed.
 
-## Mobile login (employees and managers)
+## Mobile and browser login (employees and managers)
+
+The employee web portal uses the same flow with `device.platform = "WEB"` and a
+browser-generated `device_uid` (see assumptions A-29).
 
 ```
 App                              API                                Redis / DB

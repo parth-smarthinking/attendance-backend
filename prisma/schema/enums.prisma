@@ -31,6 +31,8 @@ enum DeviceStatus {
 enum Platform {
   ANDROID
   IOS
+  /// Browser on the employee web portal (device_uid generated and stored by the browser)
+  WEB
 
   @@map("platform")
 }

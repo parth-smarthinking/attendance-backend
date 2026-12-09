@@ -35,7 +35,7 @@ export const views: Record<string, View> = {
     ['profile_photo_key', 'Photo'], ['employee_code', 'Code', 'employee_code'], ['full_name', 'Name', 'full_name'], ['phone', 'Phone'], ['email', 'Email'], ['role', 'Role'],
     ['department.name', 'Department', 'department'], ['manager.full_name', 'Manager'], ['sites', 'Sites'], ['shift.name', 'Shift'], ['device.status', 'Device'], ['status', 'Status'], ['last_login_at', 'Last login', 'last_login_at'],
   ] },
-  devices: { title: 'Devices', path: '/devices', admin: true, filters: [['status', 'Status', ['PENDING', 'APPROVED', 'REJECTED', 'REVOKED']], ['platform', 'Platform', ['ANDROID', 'IOS']], employee], columns: [
+  devices: { title: 'Devices', path: '/devices', admin: true, filters: [['status', 'Status', ['PENDING', 'APPROVED', 'REJECTED', 'REVOKED']], ['platform', 'Platform', ['ANDROID', 'IOS', 'WEB']], employee], columns: [
     ['requested_at', 'Requested', 'created_at'], ['user.full_name', 'Employee', 'employee'], ['platform', 'Platform'], ['model', 'Model'], ['os_version', 'OS'], ['app_version', 'App'],
     ['is_rooted', 'Rooted'], ['is_emulator', 'Emulator'], ['current_approved_device.model', 'Current device'], ['status', 'Status'], ['last_seen_at', 'Last seen', 'last_seen_at'],
   ] },
