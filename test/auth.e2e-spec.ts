@@ -194,6 +194,21 @@ describe('Auth (e2e, real Postgres + Redis)', () => {
     expect(d.isRooted).toBe(true);
   });
 
+  it('A-29: a browser signs in as a WEB device, bound by X-Device-Id like a phone', async () => {
+    const user = await prisma.user.create({ data: { employeeCode: 'EMP0006', fullName: 'Web Employee', phone: '+919888888888' } });
+    const browser = { device_uid: 'web-0f0e2b1c-1111-4c3a-9d7e-aaaaaaaaaaaa', platform: 'WEB', model: 'Chrome on macOS', os_version: 'macOS', app_version: '1.0.0', is_rooted: false, is_emulator: false };
+    const res = await otpLogin('+919888888888', browser);
+    expect(res.status).toBe(200);
+    expect(res.body.data.device_status).toBe('APPROVED');
+    const d = await prisma.device.findFirstOrThrow({ where: { userId: user.id } });
+    expect(d.platform).toBe('WEB');
+
+    const token = res.body.data.access_token;
+    const me = await http().get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`).set('X-Device-Id', browser.device_uid).expect(200);
+    expect(me.body.data.device).toMatchObject({ platform: 'WEB', status: 'APPROVED' });
+    await http().get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`).set('X-Device-Id', 'web-other-browser').expect(401);
+  });
+
   it('AUTH-02: 3 wrong OTPs lock the number for 15 minutes', async () => {
     await http().post('/api/v1/auth/otp/send').send({ phone: '+919833333333' }).expect(200);
     const bad = (otp: string) =>

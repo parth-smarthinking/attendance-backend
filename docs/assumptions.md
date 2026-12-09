@@ -44,6 +44,7 @@ yes/no from the project owner.
 - **A-19 `X-Device-Id` carries the raw `device_uid`** (Android ID / IDFV), not the server's `devices.id`.
 - **A-20 Logout revokes the whole login session** (all rotated tokens of that login), not just the one token presented.
 - **A-21 Phone numbers without a country code are treated as Indian (+91).**
+- **A-29 Employees can also sign in from a browser (platform `WEB`).** Not in the BRD, which only plans a mobile app. The employee web portal uses the same phone + OTP login and device binding: the browser generates a `device_uid` once, keeps it in its storage and sends it as `X-Device-Id`. A WEB device follows the same rules as a phone (first device auto-approved when `auto_approve_first_device` is on, otherwise PENDING until an admin approves). Clearing browser data or switching browsers registers a new device. A browser cannot detect root or emulators, so `is_rooted` / `is_emulator` are reported as false. **Confirm.**
 - **A-22 Rate limits are kept in API memory** (single API process). Move to Redis storage before running more than one API replica.
 
 ## Open questions from the BRD (11.5) that affect the backend
