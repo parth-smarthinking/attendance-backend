@@ -2,12 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { PushService } from '../../infra/push/push.service';
 
+/** Notification types that are also sent as a push to the person's approved phone. */
+export const PUSHED_TYPES = ['ALERT', 'LEAVE_DECIDED', 'REGULARIZATION_DECIDED', 'OVERTIME_DECIDED', 'TEAM_ABSENT'];
+
+/** Sends pending PUSH notifications (alerts, request decisions, the daily absence summary) every minute. */
 @Injectable()
 export class AlertDeliveryService {
   constructor(private readonly db: PrismaService, private readonly push: PushService) {}
 
   async deliver(now = new Date()) {
-    const where = { type: 'ALERT', channel: 'PUSH' as const, sentAt: null, error: null };
+    const where = { type: { in: PUSHED_TYPES }, channel: 'PUSH' as const, sentAt: null, error: null };
     await this.db.notification.updateMany({
       where: { ...where, createdAt: { lt: new Date(+now - 86_400_000) } },
       data: { error: 'Push delivery window expired' },
@@ -30,7 +34,7 @@ export class AlertDeliveryService {
         await this.db.notification.update({ where: { id: row.id }, data: { error: 'No eligible push device' } });
         continue;
       }
-      const data = typeof row.data === 'object' && row.data !== null && !Array.isArray(row.data) ? row.data : {};
+      const data = { ...(typeof row.data === 'object' && row.data !== null && !Array.isArray(row.data) ? row.data : {}), type: row.type, notification_id: row.id };
       const retry = await this.push.send(tokens.map(to => ({ to, title: row.title, body: row.body, data })));
       if (!retry.size) await this.db.notification.update({ where: { id: row.id }, data: { sentAt: new Date() } });
     }

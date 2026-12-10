@@ -51,7 +51,7 @@ export class AttendanceDayService {
   async holidayFor(db: Pick<Tx, 'holiday' | 'userSite'>, userId: string, ymdStr: string): Promise<{ name: string } | null> {
     const sites = await db.userSite.findMany({ where: { userId }, select: { siteId: true } });
     const h = await db.holiday.findFirst({
-      where: { holidayDate: dateOnly(ymdStr), OR: [{ siteId: null }, { siteId: { in: sites.map((s) => s.siteId) } }] },
+      where: { holidayDate: dateOnly(ymdStr), company: { users: { some: { id: userId } } }, OR: [{ siteId: null }, { siteId: { in: sites.map((s) => s.siteId) } }] },
       select: { name: true },
     });
     return h;

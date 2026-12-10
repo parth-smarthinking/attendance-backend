@@ -26,6 +26,9 @@ model FaceProfile {
 /// [P3] BRD 10.2. Payroll/HRMS API keys (X-Api-Key). Key shown once, stored hashed.
 model ApiClient {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
   name       String    @db.VarChar(80)
   /// First 8 chars of the key, to identify it in lists without revealing it
   keyPrefix  String    @map("key_prefix") @db.VarChar(12)
@@ -39,6 +42,7 @@ model ApiClient {
 
   creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
 
+  @@index([companyId])
   @@map("api_clients")
 }
 
@@ -47,6 +51,9 @@ model ApiClient {
 /// encrypted (not hashed as the BRD says); see docs/assumptions.md.
 model Webhook {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
   url             String   @db.VarChar(500)
   events          String[]
   secretEncrypted Bytes    @map("secret_encrypted")
@@ -56,6 +63,7 @@ model Webhook {
 
   deliveries WebhookDelivery[]
 
+  @@index([companyId])
   @@map("webhooks")
 }
 
@@ -76,4 +84,36 @@ model WebhookDelivery {
 
   @@index([webhookId, createdAt(sort: Desc)])
   @@map("webhook_deliveries")
+}
+
+/// [P3] INT-03 HRMS sync: one row per processed joiners/leavers file.
+model HrmsSyncRun {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
+  /// UPLOAD (Super Admin), API (X-Api-Key) or INBOX (nightly job)
+  source       String    @db.VarChar(10)
+  fileName     String    @map("file_name") @db.VarChar(255)
+  /// COMPLETED or FAILED (the whole file was refused)
+  status       String    @db.VarChar(10)
+  created      Int       @default(0)
+  updated      Int       @default(0)
+  deactivated  Int       @default(0)
+  reactivated  Int       @default(0)
+  errorCount   Int       @default(0) @map("error_count")
+  totalRows    Int       @default(0) @map("total_rows")
+  /// per-row outcome [{ row, employee_code, result, message }]
+  results      Json      @default("[]")
+  errorMessage String?   @map("error_message")
+  actorId      String?   @map("actor_id") @db.Uuid
+  apiClientId  String?   @map("api_client_id") @db.Uuid
+  startedAt    DateTime  @map("started_at") @db.Timestamptz(6)
+  finishedAt   DateTime? @map("finished_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([startedAt(sort: Desc)])
+  @@index([companyId])
+  @@map("hrms_sync_runs")
 }

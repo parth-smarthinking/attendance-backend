@@ -60,7 +60,7 @@ export class DashboardService {
         where: { userId: { in: ids }, attendanceDate: { in: [yesterday, today] } },
         include: { checkInSite: { select: { id: true, name: true } }, checkInPunch: { select: { selfieKey: true, selfieDeletedAt: true } } },
       }),
-      this.prisma.holiday.findMany({ where: { holidayDate: today }, select: { siteId: true, name: true } }),
+      this.prisma.holiday.findMany({ where: { holidayDate: today, companyId: actor.companyId }, select: { siteId: true, name: true } }),
       this.prisma.blockedAttempt.count({ where: { serverTime: dayBounds(date, date, tz), userId: { in: ids } } }),
     ]);
     const shiftOf = new Map(shifts.map((s) => [s.userId, resolveShiftAssignment(s)]));

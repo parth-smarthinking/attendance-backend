@@ -23,8 +23,8 @@ const toDto = (c: ApiClient) => ({
 export class ApiClientsService {
   constructor(private readonly db: PrismaService, private readonly audit: AuditService) {}
 
-  async list() {
-    const rows = await this.db.apiClient.findMany({ orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }] });
+  async list(actor: AuthUser) {
+    const rows = await this.db.apiClient.findMany({ where: { companyId: actor.companyId }, orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }] });
     return { data: rows.map(toDto) };
   }
 
@@ -33,7 +33,7 @@ export class ApiClientsService {
     return this.db.$transaction(async (tx) => {
       const row = await tx.apiClient.create({ data: {
         name: dto.name.trim(), keyPrefix: key.slice(0, 12), keyHash: hashApiKey(key),
-        scopes: dto.scopes ?? ['payroll:read'], createdBy: actor.id,
+        scopes: dto.scopes ?? ['payroll:read'], createdBy: actor.id, companyId: actor.companyId,
       } });
       await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'CREATE', entityType: 'api_client', entityId: row.id, after: toDto(row), meta }, tx);
       // Shown once: only the hash is kept.
@@ -42,7 +42,7 @@ export class ApiClientsService {
   }
 
   async update(id: string, dto: UpdateApiClientDto, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.db.apiClient.findUnique({ where: { id } });
+    const before = await this.db.apiClient.findFirst({ where: { id, companyId: actor.companyId } });
     if (!before) throw new AppException('NOT_FOUND', 'API key not found');
     return this.db.$transaction(async (tx) => {
       const row = await tx.apiClient.update({ where: { id }, data: { name: dto.name?.trim(), isActive: dto.is_active } });

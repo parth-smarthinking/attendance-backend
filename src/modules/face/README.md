@@ -26,3 +26,17 @@ Authorization: Bearer {FACE_SERVICE_TOKEN}
 
 - **BRD requirements:** FACE-01, FACE-05 (FACE-02..04 pending)
 - **Tables:** face_profiles (punches.face_score / liveness_score / face_result for FACE-02)
+
+## Punch-time check (FACE-02..04)
+
+`FaceVerifierService.verify()` runs before the punch transaction for people with an ACTIVE profile (5 s timeout):
+
+| Outcome | Punch |
+|---|---|
+| no face / more than one face / score < `face_match_threshold` | blocked `FACE_MISMATCH` (422, logged as a blocked attempt) |
+| liveness < `face_liveness_min` | blocked `LIVENESS_FAILED` |
+| score < `face_suspicious_below` | accepted, `face_result=LOW_CONFIDENCE`, `review_status=SUSPICIOUS` |
+| otherwise | accepted, `MATCH` |
+| not enrolled, service not configured or down | accepted, `NOT_CHECKED` |
+
+`GET /punches` returns `face_result`, `face_score`, `liveness_score`, filters on `face_result` and sorts on `face_score`.

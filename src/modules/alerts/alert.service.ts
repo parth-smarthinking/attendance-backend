@@ -40,9 +40,9 @@ export class AlertService {
     })) return;
     const [severity, message] = details[type];
     const alert = await tx.alert.create({ data: { alertType: type, severity, userId, siteId: options.siteId, message, data: options.data } });
-    const employee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { managerId: true, fullName: true } });
+    const employee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { managerId: true, fullName: true, companyId: true } });
     const recipients = await tx.user.findMany({
-      where: { deletedAt: null, status: 'ACTIVE', OR: [
+      where: { deletedAt: null, status: 'ACTIVE', companyId: employee.companyId, OR: [
         { role: { in: ['ADMIN', 'SUPER_ADMIN'] } },
         ...(employee.managerId ? [{ id: employee.managerId, role: 'MANAGER' as const }] : []),
       ] },

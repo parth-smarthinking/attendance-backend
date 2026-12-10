@@ -122,7 +122,11 @@ export class MeService {
   /** PATCH /me/device/push-token: stored on the device the access token was issued to. */
   async savePushToken(actor: AuthUser, token: string): Promise<void> {
     if (!actor.deviceId) throw new AppException('FORBIDDEN', 'Push tokens belong to a mobile device session');
-    await this.prisma.device.update({ where: { id: actor.deviceId }, data: { pushToken: token } });
+    await this.prisma.$transaction([
+      // a phone's token moves with whoever signs in on it: no one else keeps receiving its pushes
+      this.prisma.device.updateMany({ where: { pushToken: token, id: { not: actor.deviceId } }, data: { pushToken: null } }),
+      this.prisma.device.update({ where: { id: actor.deviceId }, data: { pushToken: token } }),
+    ]);
   }
 
   profile(actor: AuthUser) {

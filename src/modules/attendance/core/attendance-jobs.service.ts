@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type Redis from 'ioredis';
 import { Prisma } from '../../../generated/prisma/client';
-import { addDays, dateOnly, ymd } from '../../../common/utils/time';
+import { addDays, businessDateString, dateOnly, ymd } from '../../../common/utils/time';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 import { PushService, type PushMessage } from '../../../infra/push/push.service';
 import { REDIS } from '../../../infra/redis/redis.module';
@@ -186,6 +186,37 @@ export class AttendanceJobsService {
       }
     }
     return this.sendReminders(messages);
+  }
+
+  /**
+   * NTF-01 (push): each morning, tell every manager who of their team was absent yesterday. Uses the ABSENT days
+   * written by the 00:30 daily close. One notification per manager per day; delivered by the alert-delivery job.
+   */
+  async teamAbsenceSummary(now = new Date()): Promise<number> {
+    const tz = await this.settings.get('timezone');
+    const yesterday = addDays(businessDateString(now, tz), -1);
+    const absent = await this.prisma.attendanceDay.findMany({
+      where: { attendanceDate: dateOnly(yesterday), status: 'ABSENT', user: { deletedAt: null, status: 'ACTIVE', managerId: { not: null } } },
+      select: { user: { select: { fullName: true, managerId: true } } },
+      orderBy: { user: { fullName: 'asc' } },
+    });
+    const byManager = new Map<string, string[]>();
+    for (const { user } of absent) byManager.set(user.managerId!, [...(byManager.get(user.managerId!) ?? []), user.fullName]);
+    let created = 0;
+    for (const [managerId, names] of byManager) {
+      const manager = await this.prisma.user.findFirst({ where: { id: managerId, deletedAt: null, status: 'ACTIVE' }, select: { id: true } });
+      if (!manager) continue;
+      const already = await this.prisma.notification.count({ where: { userId: managerId, type: 'TEAM_ABSENT', data: { path: ['date'], equals: yesterday } } });
+      if (already) continue;
+      const shown = names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
+      await this.prisma.notification.create({ data: {
+        userId: managerId, type: 'TEAM_ABSENT', title: 'Team absence yesterday',
+        body: `${names.length} of your team ${names.length === 1 ? 'was' : 'were'} absent: ${shown}.`,
+        data: { date: yesterday, count: names.length },
+      } });
+      created++;
+    }
+    return created;
   }
 
   private async sendReminders(pending: { key: string; message: PushMessage }[]): Promise<number> {

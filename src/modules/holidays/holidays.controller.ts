@@ -17,14 +17,14 @@ export class HolidaysController {
   constructor(private readonly svc: HolidaysService) {}
 
   @Roles(...WEB_ROLES_ALL) @Get()
-  list(@Query() q: ListHolidaysQuery) { return this.svc.list(q); }
+  list(@Query() q: ListHolidaysQuery, @CurrentUser() u: AuthUser) { return this.svc.list(q, u); }
 
   @Roles(...WEB_ROLES_ALL) @Get('export')
-  export(@Query() q: ListHolidaysQuery) {
+  export(@Query() q: ListHolidaysQuery, @CurrentUser() u: AuthUser) {
     return exportList('Holidays', [
       ['holiday_date', 'Date'], ['name', 'Name'], ['site_name', 'Applies to'],
       ['is_optional', 'Optional'],
-    ], (page) => this.svc.list({ ...q, ...page }));
+    ], (page) => this.svc.list({ ...q, ...page }, u));
   }
 
   @Roles(...ADMIN_ROLES) @Post()

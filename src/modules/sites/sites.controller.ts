@@ -17,7 +17,7 @@ export class SitesController {
   constructor(private readonly svc: SitesService) {}
 
   @Roles(...WEB_ROLES_ALL) @Get()
-  list(@Query() q: ListSitesQuery) { return this.svc.list(q); }
+  list(@Query() q: ListSitesQuery, @CurrentUser() u: AuthUser) { return this.svc.list(q, u); }
 
   @Roles(...ADMIN_ROLES) @Post()
   async create(@Body() dto: CreateSiteDto, @CurrentUser() u: AuthUser, @Meta() m: RequestMeta) {
@@ -25,17 +25,17 @@ export class SitesController {
   }
 
   @Roles(...WEB_ROLES_ALL) @Get('export')
-  export(@Query() q: ListSitesQuery) {
+  export(@Query() q: ListSitesQuery, @CurrentUser() u: AuthUser) {
     return exportList('Sites', [
       ['code', 'Code'], ['name', 'Name'], ['address', 'Address'],
       ['geofence_type', 'Fence type'], ['radius_m', 'Radius (m)'], ['max_accuracy_m', 'Accuracy limit (m)'],
       ['allowed_from', 'Allowed from'], ['allowed_to', 'Allowed to'], ['assigned_users', 'Assigned users'],
       ['status', 'Status'],
-    ], (page) => this.svc.list({ ...q, ...page }));
+    ], (page) => this.svc.list({ ...q, ...page }, u));
   }
 
   @Roles(...WEB_ROLES_ALL) @Get(':id')
-  async get(@Param('id', ParseUUIDPipe) id: string) { return { data: await this.svc.get(id) }; }
+  async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) { return { data: await this.svc.get(id, u) }; }
 
   @Roles(...ADMIN_ROLES) @Patch(':id')
   async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateSiteDto, @CurrentUser() u: AuthUser, @Meta() m: RequestMeta) {
@@ -48,9 +48,9 @@ export class SitesController {
   }
 
   @Roles(...ADMIN_ROLES) @Get(':id/users')
-  async users(@Param('id', ParseUUIDPipe) id: string) { return { data: await this.svc.users(id) }; }
+  async users(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) { return { data: await this.svc.users(id, u) }; }
 
   /** W12 "Test point" tool. */
   @Roles(...ADMIN_ROLES) @Get(':id/test-point')
-  async testPoint(@Param('id', ParseUUIDPipe) id: string, @Query() q: TestPointQuery) { return { data: await this.svc.testPoint(id, q) }; }
+  async testPoint(@Param('id', ParseUUIDPipe) id: string, @Query() q: TestPointQuery, @CurrentUser() u: AuthUser) { return { data: await this.svc.testPoint(id, q, u) }; }
 }

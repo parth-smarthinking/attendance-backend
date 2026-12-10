@@ -7,7 +7,10 @@
 /// CIRCLE/POLYGON CHECK constraints are created in SQL.
 model Site {
   id           String                                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code         String                                  @unique @db.VarChar(20)
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
+  code         String                                  @db.VarChar(20)
   name         String                                  @db.VarChar(120)
   address      String?
   geofenceType GeofenceType                            @map("geofence_type")
@@ -39,6 +42,8 @@ model Site {
   @@index([status])
   @@index([center], map: "sites_center_gist", type: Gist)
   @@index([boundary], map: "sites_boundary_gist", type: Gist)
+  @@unique([companyId, code])
+  @@index([companyId])
   @@map("sites")
 }
 
@@ -64,7 +69,10 @@ model UserSite {
 /// [P1] BRD 6.8
 model Shift {
   id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name            String   @unique @db.VarChar(60)
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
+  name            String   @db.VarChar(60)
   startTime       DateTime @map("start_time") @db.Time(0)
   endTime         DateTime @map("end_time") @db.Time(0)
   /// true when end_time < start_time (crosses midnight). CHECK in SQL.
@@ -84,6 +92,8 @@ model Shift {
   attendanceDays AttendanceDay[]
   revisions      ShiftRevision[]
 
+  @@unique([companyId, name])
+  @@index([companyId])
   @@map("shifts")
 }
 
@@ -132,6 +142,9 @@ model ShiftRevision {
 /// two "all sites" holidays on the same date are also rejected.
 model Holiday {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
   holidayDate DateTime @map("holiday_date") @db.Date
   name        String   @db.VarChar(100)
   /// NULL = all sites
@@ -142,6 +155,29 @@ model Holiday {
 
   site Site? @relation(fields: [siteId], references: [id], onDelete: Cascade)
 
-  @@unique([holidayDate, siteId])
+  @@unique([companyId, holidayDate, siteId])
+  @@index([companyId])
   @@map("holidays")
+}
+
+/// [P3] ORG-01. Every user and every setup record belongs to one company; people only ever see their own company.
+/// The row 00000000-0000-0000-0000-000000000001 is the default company that owned everything before ORG-01.
+model Company {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String   @unique @db.VarChar(20)
+  name      String   @db.VarChar(120)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  users         User[]
+  departments   Department[]
+  sites         Site[]
+  shifts        Shift[]
+  holidays      Holiday[]
+  leaveTypes    LeaveType[]
+  apiClients    ApiClient[]
+  webhooks      Webhook[]
+  hrmsSyncRuns  HrmsSyncRun[]
+
+  @@map("companies")
 }

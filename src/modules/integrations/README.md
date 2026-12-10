@@ -41,3 +41,14 @@ X-Webhook-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>
 Any 2xx counts as delivered. Otherwise it is retried after 1, 5 and 30 minutes (first try + 3 retries), then
 marked FAILED. Secrets are stored encrypted with `DATA_ENCRYPTION_KEY` (AES-256-GCM). Outside development,
 webhook URLs must be https.
+
+## HRMS sync (INT-03)
+
+CSV in the bulk-import format plus `status` (ACTIVE/INACTIVE) and `date_of_leaving` (YYYY-MM-DD; on or before today deactivates).
+Joiners/changes go through the CSV import rules; leavers are deactivated (sessions revoked); `status=ACTIVE` rehires.
+Admin and Super Admin accounts are never touched. Every file becomes a row in `hrms_sync_runs`.
+
+- `POST /hrms-sync/runs` (Super Admin upload, field `file`), `GET /hrms-sync/runs`, `GET /hrms-sync/runs/:id`, `GET /hrms-sync/template`
+- `POST /integrations/hrms/files` with an `X-Api-Key` that has scope `hrms:write` (acts as the Super Admin who created the key)
+- Nightly 01:30: every `*.csv` in storage `hrms/inbox/` is processed and moved to `hrms/processed/<day>/` or `hrms/failed/<day>/`.
+  The job is consumed by the API process (queue `hrms`) because it uses the user-management services.

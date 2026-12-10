@@ -6,8 +6,11 @@
 /// [P2] BRD 9.2
 model LeaveType {
   id                          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 owning company
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company   Company @relation(fields: [companyId], references: [id])
   /// CL, SL, EL, LWP ...
-  code                        String   @unique @db.VarChar(10)
+  code                        String   @db.VarChar(10)
   name                        String   @db.VarChar(60)
   isPaid                      Boolean  @default(true) @map("is_paid")
   yearlyQuota                 Decimal  @map("yearly_quota") @db.Decimal(5, 1)
@@ -21,6 +24,8 @@ model LeaveType {
   balances LeaveBalance[]
   requests LeaveRequest[]
 
+  @@unique([companyId, code])
+  @@index([companyId])
   @@map("leave_types")
 }
 
@@ -28,6 +33,8 @@ model LeaveType {
 /// (opening + credited + adjusted - used); never write it from the app.
 model LeaveBalance {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId      String   @map("user_id") @db.Uuid
   leaveTypeId String   @map("leave_type_id") @db.Uuid
   year        Int      @db.SmallInt
@@ -44,12 +51,15 @@ model LeaveBalance {
   leaveType LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
 
   @@unique([userId, leaveTypeId, year])
+  @@index([companyId])
   @@map("leave_balances")
 }
 
 /// [P2] BRD 9.2
 model LeaveRequest {
   id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId         String         @map("user_id") @db.Uuid
   leaveTypeId    String         @map("leave_type_id") @db.Uuid
   fromDate       DateTime       @map("from_date") @db.Date
@@ -74,12 +84,15 @@ model LeaveRequest {
 
   @@index([userId, fromDate])
   @@index([status])
+  @@index([companyId])
   @@map("leave_requests")
 }
 
 /// [P2] BRD 9.2
 model RegularizationRequest {
   id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId            String        @map("user_id") @db.Uuid
   attendanceDate    DateTime      @map("attendance_date") @db.Date
   attendanceDayId   String?       @map("attendance_day_id") @db.Uuid
@@ -102,12 +115,15 @@ model RegularizationRequest {
 
   @@index([userId, attendanceDate])
   @@index([status])
+  @@index([companyId])
   @@map("regularization_requests")
 }
 
 /// [P2] BRD 9.2
 model OvertimeRequest {
   id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   attendanceDayId String        @unique @map("attendance_day_id") @db.Uuid
   userId          String        @map("user_id") @db.Uuid
   overtimeMinutes Int           @map("overtime_minutes")
@@ -123,6 +139,7 @@ model OvertimeRequest {
   approver      User?         @relation("OtApprover", fields: [approverId], references: [id], onDelete: SetNull)
 
   @@index([status])
+  @@index([companyId])
   @@map("overtime_requests")
 }
 
@@ -131,6 +148,8 @@ model OvertimeRequest {
 /// The PK includes the partition key, as Postgres requires.
 model LocationPing {
   id              BigInt                                 @default(autoincrement())
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId          String                                 @map("user_id") @db.Uuid
   attendanceDayId String?                                @map("attendance_day_id") @db.Uuid
   location        Unsupported("geography(Point, 4326)")?
@@ -150,12 +169,15 @@ model LocationPing {
   @@index([userId, capturedAt(sort: Desc)])
   @@index([attendanceDayId, capturedAt(sort: Desc)], map: "location_pings_day_captured_idx")
   @@index([location], map: "location_pings_location_gist", type: Gist)
+  @@index([companyId])
   @@map("location_pings")
 }
 
 /// [P2] BRD 9.2
 model Alert {
   id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   alertType      AlertType     @map("alert_type")
   severity       AlertSeverity
   userId         String        @map("user_id") @db.Uuid
@@ -176,6 +198,7 @@ model Alert {
 
   @@index([status, createdAt(sort: Desc)])
   @@index([userId, createdAt(sort: Desc)])
+  @@index([companyId])
   @@map("alerts")
 }
 
@@ -183,6 +206,8 @@ model Alert {
 /// WhatsApp. Not a BRD table; see docs/assumptions.md.
 model Notification {
   id        String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId    String              @map("user_id") @db.Uuid
   channel   NotificationChannel @default(PUSH)
   /// e.g. SHIFT_REMINDER, MISSED_CHECKOUT, LEAVE_DECIDED, ALERT
@@ -199,6 +224,7 @@ model Notification {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt(sort: Desc)])
+  @@index([companyId])
   @@map("notifications")
 }
 

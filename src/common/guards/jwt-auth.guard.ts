@@ -44,13 +44,13 @@ export class JwtAuthGuard implements CanActivate {
 
     const user = await this.prisma.user.findUnique({
       where: { id: claims.sub },
-      select: { id: true, role: true, status: true, tokenVersion: true, deletedAt: true },
+      select: { id: true, role: true, status: true, tokenVersion: true, deletedAt: true, companyId: true, company: { select: { isActive: true } } },
     });
     if (!user || user.deletedAt || user.tokenVersion !== claims.tv) {
       throw new AppException('UNAUTHORIZED', 'Session is no longer valid, please log in again');
     }
-    if (user.status !== 'ACTIVE') {
-      throw new AppException('USER_INACTIVE', 'Your account is deactivated');
+    if (user.status !== 'ACTIVE' || !user.company.isActive) {
+      throw new AppException('USER_INACTIVE', user.company.isActive ? 'Your account is deactivated' : 'Your company account is deactivated');
     }
 
     if (claims.did && !this.reflector.get(VALIDATE_DEVICE_IN_HANDLER, context.getHandler())) {
@@ -64,7 +64,7 @@ export class JwtAuthGuard implements CanActivate {
       }
     }
 
-    req.user = { id: user.id, role: user.role, deviceId: claims.did ?? null, sessionId: claims.sid };
+    req.user = { id: user.id, role: user.role, companyId: user.companyId, deviceId: claims.did ?? null, sessionId: claims.sid };
     return true;
   }
 }

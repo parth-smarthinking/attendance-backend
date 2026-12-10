@@ -10,6 +10,9 @@ import type { AuthUser } from '../types/auth-user';
  * lists and reports"). Every list, report and detail endpoint for managers
  * must go through here; no module hand-rolls `managerId = me`.
  */
+/** [P3] ORG-01: owns everything that existed before multi-company; its Super Admins manage the other companies. */
+export const DEFAULT_COMPANY_ID = '00000000-0000-0000-0000-000000000001';
+
 @Injectable()
 export class AccessScopeService {
   constructor(private readonly prisma: PrismaService) {}
@@ -18,10 +21,15 @@ export class AccessScopeService {
     return actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN';
   }
 
-  /** Where-clause on `User` selecting the people the actor may see. */
+  /** [P3] ORG-01: where-clause for setup tables (sites, shifts, departments ...): the actor's company only. */
+  company(actor: AuthUser): { companyId: string } {
+    return { companyId: actor.companyId };
+  }
+
+  /** Where-clause on `User` selecting the people the actor may see (always within their own company). */
   userWhere(actor: AuthUser): Prisma.UserWhereInput {
-    if (this.isAdmin(actor)) return { deletedAt: null };
-    if (actor.role === 'MANAGER') return { deletedAt: null, managerId: actor.id };
+    if (this.isAdmin(actor)) return { deletedAt: null, companyId: actor.companyId };
+    if (actor.role === 'MANAGER') return { deletedAt: null, companyId: actor.companyId, managerId: actor.id };
     // EMPLOYEE: own record only
     return { deletedAt: null, id: actor.id };
   }
@@ -31,16 +39,32 @@ export class AccessScopeService {
     return this.userWhere(actor);
   }
 
-  /** Raw-SQL variant: ids of users the actor may see, or null meaning "everyone". */
+  /**
+   * Raw-SQL variant: ids of users the actor may see, or null meaning "everyone". Admins get null only while there
+   * is a single company (the common on-premise case), so raw queries stay cheap there.
+   */
   async visibleUserIds(actor: AuthUser): Promise<string[] | null> {
-    if (this.isAdmin(actor)) return null;
+    if (this.isAdmin(actor) && !(await this.multiCompany())) return null;
     const rows = await this.prisma.user.findMany({ where: this.userWhere(actor), select: { id: true } });
     return rows.map((r) => r.id);
   }
 
+  /** True once a second company exists (cached for a minute). */
+  async multiCompany(): Promise<boolean> {
+    if (this.companies && this.companies.at > Date.now() - 60_000) return this.companies.many;
+    const many = (await this.prisma.company.count()) > 1;
+    this.companies = { many, at: Date.now() };
+    return many;
+  }
+  private companies?: { many: boolean; at: number };
+
+  /** Forget the cached company count (after a company is created). */
+  resetCompanyCache() {
+    this.companies = undefined;
+  }
+
   /** 404 (not 403) when the target is outside the actor's scope: existence is not revealed (BRD 5.4 NOT_FOUND "or not visible"). */
   async assertCanViewUser(actor: AuthUser, userId: string): Promise<void> {
-    if (this.isAdmin(actor)) return;
     const ok = await this.prisma.user.count({ where: { AND: [this.userWhere(actor), { id: userId }] } });
     if (!ok) throw new AppException('NOT_FOUND', 'Not found');
   }

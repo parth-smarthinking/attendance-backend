@@ -111,6 +111,7 @@ export class AttendanceAdminService {
         time_mismatch: p.timeMismatch, site: p.site, distance_from_site_m: p.distanceFromSiteM && Number(p.distanceFromSiteM),
         accuracy_m: p.accuracyM && Number(p.accuracyM), latitude: p.latitude && Number(p.latitude), longitude: p.longitude && Number(p.longitude),
         device: p.device, review_status: p.reviewStatus, review_remark: p.reviewRemark, reviewed_at: p.reviewedAt,
+        face_result: p.faceResult, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
         selfie_key: p.selfieDeletedAt ? null : p.selfieKey,
         selfie_url: p.selfieKey && !p.selfieDeletedAt ? await this.storage.signedGetUrl(p.selfieKey) : null, // SLF-04
       }))),
@@ -130,7 +131,7 @@ export class AttendanceAdminService {
     if (!dto.reason?.trim()) throw new AppException('VALIDATION_ERROR', 'A reason is required for a manual edit', { fields: ['reason'] });
     if (!dto.check_in_at && !dto.check_out_at && !dto.status) throw new AppException('VALIDATION_ERROR', 'Nothing to change', { fields: ['check_in_at', 'check_out_at', 'status'] });
 
-    const owned = await this.prisma.attendanceDay.findUnique({ where: { id }, select: { userId: true } });
+    const owned = await this.prisma.attendanceDay.findFirst({ where: { id, user: this.scope.userWhere(actor) }, select: { userId: true } });
     if (!owned) throw new AppException('NOT_FOUND', 'Attendance record not found');
     const today = await this.days.businessDate();
     const reason = dto.reason.trim();
@@ -173,7 +174,7 @@ export class AttendanceAdminService {
     const [rows, total] = await Promise.all([
       this.prisma.punch.findMany({
         where, ...skipTake(q),
-        orderBy: parseSort(q.sort, { time: 'serverTime', employee: 'user.fullName', distance: 'distanceFromSiteM', accuracy: 'accuracyM' }, [{ serverTime: 'desc' }]),
+        orderBy: parseSort(q.sort, { time: 'serverTime', employee: 'user.fullName', distance: 'distanceFromSiteM', accuracy: 'accuracyM', face_score: 'faceScore' }, [{ serverTime: 'desc' }]),
         include: { user: { select: { id: true, fullName: true, employeeCode: true } }, site: { select: { id: true, name: true } }, device: { select: { model: true, platform: true } } },
       }),
       this.prisma.punch.count({ where }),
@@ -184,6 +185,7 @@ export class AttendanceAdminService {
       distance_from_site_m: p.distanceFromSiteM && Number(p.distanceFromSiteM), accuracy_m: p.accuracyM && Number(p.accuracyM),
       latitude: p.latitude && Number(p.latitude), longitude: p.longitude && Number(p.longitude), device: p.device,
       selfie_key: p.selfieDeletedAt ? null : p.selfieKey, review_status: p.reviewStatus, review_remark: p.reviewRemark,
+      face_result: p.faceResult, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
     })), total, q);
   }
 
@@ -195,13 +197,15 @@ export class AttendanceAdminService {
       ...(q.type && { punchType: q.type }),
       ...(q.review_status && { reviewStatus: q.review_status }),
       ...(q.time_mismatch !== undefined && { timeMismatch: q.time_mismatch }),
+      // punches from before Phase 3 have no face result: they count as NOT_CHECKED
+      ...(q.face_result && (q.face_result === 'NOT_CHECKED' ? { OR: [{ faceResult: 'NOT_CHECKED' as const }, { faceResult: null }] } : { faceResult: q.face_result })),
       user: { AND: [this.scope.userWhere(actor), { ...(q.user_id && { id: q.user_id }), ...(q.search && { OR: [{ fullName: { contains: q.search, mode: 'insensitive' } }, { employeeCode: { contains: q.search, mode: 'insensitive' } }] }) }] },
     };
   }
 
   /** SLF-06 / PATCH /punches/:id/review */
   async review(actor: AuthUser, id: string, dto: ReviewPunchDto, meta: RequestMeta) {
-    const before = await this.prisma.punch.findUnique({ where: { id }, select: { id: true, reviewStatus: true, reviewRemark: true } });
+    const before = await this.prisma.punch.findFirst({ where: { id, user: this.scope.userWhere(actor) }, select: { id: true, reviewStatus: true, reviewRemark: true } });
     if (!before) throw new AppException('NOT_FOUND', 'Punch not found');
     return this.prisma.$transaction(async (tx) => {
       const p = await tx.punch.update({ where: { id }, data: { reviewStatus: dto.review_status, reviewRemark: dto.remark ?? null, reviewedBy: actor.id, reviewedAt: new Date() } });

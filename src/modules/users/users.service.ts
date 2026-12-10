@@ -131,7 +131,7 @@ export class UsersService {
   async create(dto: CreateUserDto, actor: AuthUser, meta: RequestMeta) {
     const role: UserRole = dto.role ?? 'EMPLOYEE';
     this.assertCanManageRole(actor, role);
-    const input = await this.normalise(dto, role);
+    const input = await this.normalise(dto, role, actor.companyId);
     const today = await this.today();
     // A-28: staff (employees, managers) are tracked by default; admins only when asked.
     const tracked = dto.is_attendance_tracked ?? (role === 'EMPLOYEE' || role === 'MANAGER');
@@ -154,14 +154,14 @@ export class UsersService {
   }
 
   async update(id: string, dto: UpdateUserDto, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.requireUser(id);
+    const before = await this.requireUser(id, actor);
     this.assertCanManageRole(actor, before.role);
     const role = dto.role ?? before.role;
     if (dto.role) {
       this.assertCanManageRole(actor, dto.role);
       if (id === actor.id && dto.role !== before.role) throw new AppException('FORBIDDEN', 'You cannot change your own role');
     }
-    const input = await this.normalise({ ...dto, email: dto.email === undefined ? before.email : dto.email }, role, id);
+    const input = await this.normalise({ ...dto, email: dto.email === undefined ? before.email : dto.email }, role, actor.companyId, id);
     const today = await this.today();
     const beforeDto = this.toDto(await this.prisma.user.findFirstOrThrow({ where: { id }, include: listInclude(today) }), today);
     try {
@@ -181,7 +181,7 @@ export class UsersService {
   /** AUTH-07: deactivating revokes every token immediately. */
   async deactivate(id: string, actor: AuthUser, meta: RequestMeta) {
     if (id === actor.id) throw new AppException('FORBIDDEN', 'You cannot deactivate yourself');
-    const user = await this.requireUser(id);
+    const user = await this.requireUser(id, actor);
     this.assertCanManageRole(actor, user.role);
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { status: 'INACTIVE' } });
@@ -192,7 +192,7 @@ export class UsersService {
   }
 
   async activate(id: string, actor: AuthUser, meta: RequestMeta) {
-    const user = await this.requireUser(id);
+    const user = await this.requireUser(id, actor);
     this.assertCanManageRole(actor, user.role);
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id }, data: { status: 'ACTIVE' } });
@@ -202,7 +202,7 @@ export class UsersService {
   }
 
   async replaceSites(id: string, dto: ReplaceSitesDto, actor: AuthUser, meta: RequestMeta) {
-    const user = await this.requireUser(id);
+    const user = await this.requireUser(id, actor);
     this.assertCanManageRole(actor, user.role);
     if (dto.site_ids.length && !dto.primary_site_id && dto.site_ids.length > 1) {
       throw new AppException('VALIDATION_ERROR', 'primary_site_id is required', { fields: ['primary_site_id'] });
@@ -216,7 +216,7 @@ export class UsersService {
   }
 
   async assignShift(id: string, dto: AssignShiftDto, actor: AuthUser, meta: RequestMeta) {
-    const user = await this.requireUser(id);
+    const user = await this.requireUser(id, actor);
     this.assertCanManageRole(actor, user.role);
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -232,7 +232,7 @@ export class UsersService {
 
   /** POST /users/:id/photo. JPEG/PNG up to 2 MB, stored under profiles/{user_id}/. */
   async setPhoto(id: string, file: Express.Multer.File | undefined, actor: AuthUser, meta: RequestMeta) {
-    const user = await this.requireUser(id);
+    const user = await this.requireUser(id, actor);
     this.assertCanManageRole(actor, user.role);
     const kind = file && sniffImage(file.buffer);
     if (!file || !kind) throw new AppException('VALIDATION_ERROR', 'photo must be a JPEG or PNG image', { fields: ['photo'] });
@@ -253,6 +253,7 @@ export class UsersService {
   async normalise(
     dto: Partial<CreateUserDto>,
     role: UserRole,
+    companyId: string,
     excludeUserId?: string,
     db: Pick<Tx, 'user' | 'department'> = this.prisma,
   ): Promise<Omit<Prisma.UserUncheckedCreateInput, 'role' | 'employeeCode' | 'fullName'> & { employeeCode?: string; fullName?: string }> {
@@ -269,11 +270,11 @@ export class UsersService {
       });
     }
     if (dto.department_id) {
-      if (!(await db.department.count({ where: { id: dto.department_id, isActive: true } }))) throw invalid('department_id', 'Unknown or inactive department');
+      if (!(await db.department.count({ where: { id: dto.department_id, isActive: true, companyId } }))) throw invalid('department_id', 'Unknown or inactive department');
     }
     if (dto.manager_id) {
       if (dto.manager_id === excludeUserId) throw invalid('manager_id', 'A user cannot be their own manager');
-      const mgr = await db.user.findFirst({ where: { id: dto.manager_id, deletedAt: null, status: 'ACTIVE' }, select: { role: true } });
+      const mgr = await db.user.findFirst({ where: { id: dto.manager_id, deletedAt: null, status: 'ACTIVE', companyId }, select: { role: true } });
       if (!mgr || mgr.role === 'EMPLOYEE') throw invalid('manager_id', 'manager_id must be an active Manager or Admin');
     }
     return {
@@ -290,8 +291,8 @@ export class UsersService {
     } as never;
   }
 
-  async createCore(tx: Tx, input: Awaited<ReturnType<UsersService['normalise']>> & { role: UserRole; isAttendanceTracked: boolean; mfaEnabled: boolean }, _actor: AuthUser) {
-    return tx.user.create({ data: input as Prisma.UserUncheckedCreateInput });
+  async createCore(tx: Tx, input: Awaited<ReturnType<UsersService['normalise']>> & { role: UserRole; isAttendanceTracked: boolean; mfaEnabled: boolean }, actor: AuthUser) {
+    return tx.user.create({ data: { ...input, companyId: actor.companyId } as Prisma.UserUncheckedCreateInput });
   }
 
   async updateCore(tx: Tx, id: string, input: Awaited<ReturnType<UsersService['normalise']>>, role: UserRole, dto: UpdateUserDto, before: { role: UserRole }) {
@@ -309,7 +310,7 @@ export class UsersService {
 
   async replaceSitesCore(tx: Tx, userId: string, siteIds: string[], primaryId: string | undefined, actorId: string) {
     if (siteIds.length) {
-      const found = await tx.site.count({ where: { id: { in: siteIds }, deletedAt: null } });
+      const found = await tx.site.count({ where: { id: { in: siteIds }, deletedAt: null, company: { users: { some: { id: userId } } } } });
       if (found !== siteIds.length) throw invalid('site_ids', 'One or more sites do not exist');
       if (!primaryId || !siteIds.includes(primaryId)) throw invalid('primary_site_id', 'primary_site_id must be one of site_ids');
     }
@@ -326,7 +327,7 @@ export class UsersService {
 
   /** SHF-03: one shift at a time; history kept. The new row starts on `effectiveFrom`. */
   async assignShiftCore(tx: Tx, userId: string, shiftId: string, effectiveFrom: string, weekOffOverride: number[] | null) {
-    const shift = await tx.shift.findUnique({ where: { id: shiftId }, select: { isActive: true } });
+    const shift = await tx.shift.findFirst({ where: { id: shiftId, company: { users: { some: { id: userId } } } }, select: { isActive: true } });
     if (!shift || !shift.isActive) throw invalid('shift_id', 'Unknown or inactive shift');
     const from = dateOnly(effectiveFrom);
     const today = dateOnly(await this.today());
@@ -344,8 +345,8 @@ export class UsersService {
     await tx.userShift.create({ data: { userId, shiftId, effectiveFrom: from, weekOffOverride: weekOffOverride ?? undefined, hasWeekOffOverride: weekOffOverride !== null } });
   }
 
-  async requireUser(id: string) {
-    const u = await this.prisma.user.findFirst({ where: { id, deletedAt: null } });
+  async requireUser(id: string, actor: AuthUser) {
+    const u = await this.prisma.user.findFirst({ where: { id, deletedAt: null, companyId: actor.companyId } });
     if (!u) throw new AppException('NOT_FOUND', 'User not found');
     return u;
   }

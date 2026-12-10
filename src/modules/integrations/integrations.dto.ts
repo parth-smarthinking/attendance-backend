@@ -3,7 +3,7 @@ import type { IsURLOptions } from 'validator';
 import { PageQueryDto } from '../../common/dto/pagination.dto';
 
 /** INT-01: what an API key may do. */
-export const API_SCOPES = ['payroll:read'] as const;
+export const API_SCOPES = ['payroll:read', 'hrms:write'] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
 
 /** INT-02: events a webhook can subscribe to. */

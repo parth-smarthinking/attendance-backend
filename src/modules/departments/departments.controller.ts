@@ -17,13 +17,13 @@ export class DepartmentsController {
   constructor(private readonly svc: DepartmentsService) {}
 
   @Roles(...WEB_ROLES_ALL) @Get()
-  list(@Query() q: ListDepartmentsQuery) { return this.svc.list(q); }
+  list(@Query() q: ListDepartmentsQuery, @CurrentUser() u: AuthUser) { return this.svc.list(q, u); }
 
   @Roles(...WEB_ROLES_ALL) @Get('export')
-  export(@Query() q: ListDepartmentsQuery) {
+  export(@Query() q: ListDepartmentsQuery, @CurrentUser() u: AuthUser) {
     return exportList('Departments', [
       ['name', 'Name'], ['code', 'Code'], ['is_active', 'Active'],
-    ], (page) => this.svc.list({ ...q, ...page }));
+    ], (page) => this.svc.list({ ...q, ...page }, u));
   }
 
   @Roles(...ADMIN_ROLES) @Post()
