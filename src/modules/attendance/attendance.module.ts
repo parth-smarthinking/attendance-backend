@@ -1,4 +1,5 @@
 import { AlertsModule } from '../alerts/alerts.module';
+import { FaceModule } from '../face/face.module';
 import { Module } from '@nestjs/common';
 import { ShiftsModule } from '../shifts/shifts.module';
 import { SitesModule } from '../sites/sites.module';
@@ -11,7 +12,7 @@ import { PunchService } from './punch.service';
 
 /** The core of the product: punches (BRD 5.1), history and the admin views of attendance. */
 @Module({
-  imports: [AlertsModule, AttendanceCoreModule, ShiftsModule, SitesModule, UsersModule],
+  imports: [AlertsModule, AttendanceCoreModule, FaceModule, ShiftsModule, SitesModule, UsersModule],
   controllers: [AttendanceController, AttendanceAdminController],
   providers: [PunchService, MeService, AttendanceAdminService],
   exports: [AttendanceAdminService, AttendanceCoreModule],

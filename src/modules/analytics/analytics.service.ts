@@ -48,7 +48,7 @@ export class AnalyticsService {
     }
 
     const visible = await this.scope.visibleUserIds(actor);
-    const people = Prisma.sql`SELECT u.id FROM users u WHERE TRUE
+    const people = Prisma.sql`SELECT u.id FROM users u WHERE u.company_id = ${actor.companyId}::uuid
       ${visible ? Prisma.sql`AND u.id = ANY(${visible}::uuid[])` : Prisma.empty}
       ${q.department_id ? Prisma.sql`AND u.department_id = ${q.department_id}::uuid` : Prisma.empty}
       ${q.site_id ? Prisma.sql`AND EXISTS (SELECT 1 FROM user_sites us WHERE us.user_id = u.id AND us.site_id = ${q.site_id}::uuid)` : Prisma.empty}`;
@@ -60,6 +60,7 @@ export class AnalyticsService {
       count(*) FILTER (WHERE d.is_late)::int AS late`;
     const blockedWindow = dayBounds(from, to, tz);
     const blockedWhere = Prisma.sql`b.server_time >= ${blockedWindow.gte} AND b.server_time < ${blockedWindow.lt}
+      AND b.company_id = ${actor.companyId}::uuid
       AND ${visible || q.department_id || q.site_id ? Prisma.sql`b.user_id IN (${people})` : Prisma.sql`TRUE`}`;
 
     const [summary, monthly, departments, blockedMonthly, blockedReasons] = await Promise.all([

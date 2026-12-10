@@ -15,10 +15,10 @@ export class LeaveController {
   constructor(private readonly leave: LeaveService) {}
 
   @Roles(...ADMIN_ROLES) @Get('leave-types')
-  listTypes(@Query() q: LeaveTypesQuery) { return this.leave.listTypes(q); }
+  listTypes(@Query() q: LeaveTypesQuery, @CurrentUser() actor: AuthUser) { return this.leave.listTypes(q, actor); }
 
   @Get('me/leave-types')
-  ownTypes(@Query() q: LeaveTypesQuery) { return this.leave.listTypes(q, true); }
+  ownTypes(@Query() q: LeaveTypesQuery, @CurrentUser() actor: AuthUser) { return this.leave.listTypes(q, actor, true); }
 
   @Roles(...ADMIN_ROLES) @Post('leave-types')
   async createType(@Body() dto: CreateLeaveType, @CurrentUser() actor: AuthUser, @Meta() meta: RequestMeta) {

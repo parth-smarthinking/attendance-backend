@@ -62,7 +62,7 @@ export class ReportExportService {
 
   /** GET /reports/exports/:id: status, and a 5-minute download URL once DONE. */
   async status(actor: AuthUser, id: string) {
-    const row = await this.prisma.reportExport.findUnique({ where: { id } });
+    const row = await this.prisma.reportExport.findFirst({ where: { id, requester: { companyId: actor.companyId } } });
     const admin = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN';
     if (!row || (row.requestedBy !== actor.id && !admin)) throw new AppException('NOT_FOUND', 'Export not found');
     return {
@@ -74,7 +74,7 @@ export class ReportExportService {
 
   /** The body of the `report-export` job (worker process). */
   async process(exportId: string, finalAttempt: boolean): Promise<void> {
-    const row = await this.prisma.reportExport.findUnique({ where: { id: exportId }, include: { requester: { select: { id: true, role: true, status: true, deletedAt: true } } } });
+    const row = await this.prisma.reportExport.findUnique({ where: { id: exportId }, include: { requester: { select: { id: true, role: true, status: true, deletedAt: true, companyId: true } } } });
     if (!row || row.status === 'DONE' || row.status === 'FAILED') return;
     if (row.requester.status !== 'ACTIVE' || row.requester.deletedAt || row.requester.role === 'EMPLOYEE') {
       await this.prisma.reportExport.update({ where: { id: exportId }, data: { status: 'FAILED', error: 'Requester no longer has report access' } });
@@ -82,7 +82,7 @@ export class ReportExportService {
     }
     await this.prisma.reportExport.update({ where: { id: exportId }, data: { status: 'RUNNING', error: null } });
     try {
-      const actor: AuthUser = { id: row.requester.id, role: row.requester.role, deviceId: null, sessionId: 'export-job' };
+      const actor: AuthUser = { id: row.requester.id, role: row.requester.role, companyId: row.requester.companyId, deviceId: null, sessionId: 'export-job' };
       const report = await this.reports.run((row.reportType as string).toLowerCase() as ReportType, actor, row.filters as ReportFilters);
       const format = row.format as ExportFormat;
       const key = `exports/${row.id}.${FORMAT_META[format].ext}`;

@@ -18,16 +18,16 @@ export class DevicesController {
   constructor(private readonly svc: DevicesService) {}
 
   @Get()
-  list(@Query() q: ListDevicesQuery) { return this.svc.list(q); }
+  list(@Query() q: ListDevicesQuery, @CurrentUser() u: AuthUser) { return this.svc.list(q, u); }
 
   @Get('export')
-  export(@Query() q: ListDevicesQuery) {
+  export(@Query() q: ListDevicesQuery, @CurrentUser() u: AuthUser) {
     return exportList('Devices', [
       ['requested_at', 'Requested'], ['user.full_name', 'Employee'], ['platform', 'Platform'],
       ['model', 'Model'], ['os_version', 'OS'], ['app_version', 'App version'],
       ['is_rooted', 'Rooted'], ['is_emulator', 'Emulator'], ['current_approved_device.model', 'Approved device'],
       ['status', 'Status'], ['last_seen_at', 'Last seen'],
-    ], (page) => this.svc.list({ ...q, ...page }));
+    ], (page) => this.svc.list({ ...q, ...page }, u));
   }
 
   @Post(':id/approve') @HttpCode(200)

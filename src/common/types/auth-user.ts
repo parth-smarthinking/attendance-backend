@@ -4,6 +4,8 @@ import type { UserRole } from '../../generated/prisma/client';
 export interface AuthUser {
   id: string;
   role: UserRole;
+  /** [P3] ORG-01 the person's company: every query is limited to it */
+  companyId: string;
   /** devices.id the token was issued to (mobile), null for web sessions */
   deviceId: string | null;
   /** refresh-token family of this session */

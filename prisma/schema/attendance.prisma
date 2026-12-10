@@ -6,6 +6,8 @@
 /// Night shifts belong to the date the shift started (ATT-07).
 model AttendanceDay {
   id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId           String           @map("user_id") @db.Uuid
   attendanceDate   DateTime         @map("attendance_date") @db.Date
   /// Shift that applied that day (snapshot; later shift edits do not rewrite history)
@@ -56,6 +58,7 @@ model AttendanceDay {
   @@unique([userId, attendanceDate])
   @@index([attendanceDate, status])
   @@index([userId, attendanceDate(sort: Desc)])
+  @@index([companyId])
   @@map("attendance_days")
 }
 
@@ -63,6 +66,8 @@ model AttendanceDay {
 /// fields and selfie retention fields are ever updated (trigger in SQL).
 model Punch {
   id                String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId            String                                 @map("user_id") @db.Uuid
   attendanceDayId   String                                 @map("attendance_day_id") @db.Uuid
   punchType         PunchType                              @map("punch_type")
@@ -122,12 +127,15 @@ model Punch {
   @@index([attendanceDayId])
   @@index([serverTime])
   @@index([location], map: "punches_location_gist", type: Gist)
+  @@index([companyId])
   @@map("punches")
 }
 
 /// [P1] BRD 6.13. Every rejected punch, server-detected or client-reported.
 model BlockedAttempt {
   id                String                                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// [P3] ORG-01 copied from the user by a trigger
+  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
   userId            String                                 @map("user_id") @db.Uuid
   attemptType       PunchType                              @map("attempt_type")
   reason            BlockReason
@@ -157,6 +165,7 @@ model BlockedAttempt {
   @@index([serverTime(sort: Desc)])
   @@index([userId, serverTime(sort: Desc)])
   @@index([reason])
+  @@index([companyId])
   @@map("blocked_attempts")
 }
 

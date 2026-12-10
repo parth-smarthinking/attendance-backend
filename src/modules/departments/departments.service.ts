@@ -14,8 +14,9 @@ const toDto = (d: Department) => ({ id: d.id, name: d.name, code: d.code, is_act
 export class DepartmentsService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
-  async list(q: ListDepartmentsQuery) {
+  async list(q: ListDepartmentsQuery, actor: AuthUser) {
     const where: Prisma.DepartmentWhereInput = {
+      companyId: actor.companyId,
       ...(q.is_active !== undefined && { isActive: q.is_active }),
       ...(q.search && { OR: [{ name: { contains: q.search, mode: 'insensitive' } }, { code: { contains: q.search, mode: 'insensitive' } }] }),
     };
@@ -29,7 +30,7 @@ export class DepartmentsService {
   async create(dto: CreateDepartmentDto, actor: AuthUser, meta: RequestMeta) {
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const d = await tx.department.create({ data: { name: dto.name.trim(), code: dto.code.toUpperCase() } });
+        const d = await tx.department.create({ data: { name: dto.name.trim(), code: dto.code.toUpperCase(), companyId: actor.companyId } });
         await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'CREATE', entityType: 'department', entityId: d.id, after: toDto(d), meta }, tx);
         return toDto(d);
       });
@@ -39,7 +40,7 @@ export class DepartmentsService {
   }
 
   async update(id: string, dto: UpdateDepartmentDto, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.prisma.department.findUnique({ where: { id } });
+    const before = await this.prisma.department.findFirst({ where: { id, companyId: actor.companyId } });
     if (!before) throw new AppException('NOT_FOUND', 'Department not found');
     try {
       return await this.prisma.$transaction(async (tx) => {

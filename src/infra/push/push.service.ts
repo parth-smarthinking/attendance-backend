@@ -5,6 +5,7 @@ import type { Queue } from 'bullmq';
 import type { Env } from '../../config/env.validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { Jobs, Queues } from '../queue/queues';
+import { FcmSender } from './fcm.sender';
 
 export interface PushMessage {
   to: string;
@@ -27,6 +28,7 @@ export class PushService {
   private readonly logger = new Logger(PushService.name);
   private readonly provider: Env['PUSH_PROVIDER'];
   private readonly accessToken?: string;
+  private readonly fcm?: FcmSender;
   readonly sent: PushMessage[] = [];
 
   constructor(
@@ -36,6 +38,10 @@ export class PushService {
   ) {
     this.provider = config.get('PUSH_PROVIDER', { infer: true });
     this.accessToken = config.get('EXPO_ACCESS_TOKEN', { infer: true });
+    if (this.provider === 'fcm') {
+      this.fcm = new FcmSender(config.get('FIREBASE_SERVICE_ACCOUNT_PATH', { infer: true })!);
+      this.logger.log(`Push notifications go through Firebase project ${this.fcm.projectId}`);
+    }
   }
 
   /** Returns tokens whose messages need another send attempt. */
@@ -44,6 +50,17 @@ export class PushService {
     if (this.provider === 'console') {
       if (process.env.NODE_ENV === 'test') this.sent.push(...messages);
       for (const m of messages) this.logger.log(`[push] ${m.title}: ${m.body}`);
+      return retry;
+    }
+    if (this.fcm) {
+      const outcomes = await this.fcm.send(messages);
+      const dead = new Set<string>();
+      for (const [i, outcome] of outcomes.entries()) {
+        if (outcome === 'retry') retry.add(messages[i].to);
+        if (outcome === 'drop') dead.add(messages[i].to);
+      }
+      // the app was uninstalled or the token was replaced: stop sending to it
+      if (dead.size) await this.prisma.device.updateMany({ where: { pushToken: { in: [...dead] } }, data: { pushToken: null } });
       return retry;
     }
 

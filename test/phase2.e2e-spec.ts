@@ -142,7 +142,7 @@ describe('Phase 2 workflows', () => {
 
   it('enforces alternating break punches and deducts break time from a finished day', async () => {
     const userId = await create('breaker', 'EMPLOYEE', staff.manager.id, true);
-    const site = await db.site.findUniqueOrThrow({ where: { code: 'HQ' } });
+    const site = await db.site.findFirstOrThrow({ where: { code: 'HQ' } });
     const clock = new Date(), startAt = new Date(+clock - 80 * 60_000), endAt = new Date(+clock + 60 * 60_000);
     const wall = (date: Date) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }).format(date);
     const shift = await db.shift.create({ data: { name: 'Break shift', startTime: toDbTime(wall(startAt)), endTime: toDbTime(wall(endAt)), isNightShift: wall(endAt) < wall(startAt), weekOffDays: [] } });
@@ -285,7 +285,7 @@ describe('Phase 2 workflows', () => {
   it('previews and exports all workflow reports with team scope and payroll leave and overtime totals', async () => {
     const worker = staff.worker.id;
     const year = Number(start.slice(0, 4));
-    const paid = await db.leaveType.findUniqueOrThrow({ where: { code: 'CL' } });
+    const paid = await db.leaveType.findFirstOrThrow({ where: { code: 'CL' } });
     const unpaid = (await req('admin', 'post', '/leave-types').send({ code: 'LWP', name: 'Unpaid leave', is_paid: false, yearly_quota: 3 }).expect(201)).body.data;
     for (const [leaveType, date, half] of [[paid.id, start, false], [unpaid.id, addDays(start, 2), true]] as const) {
       const row = (await req('worker', 'post', '/me/leave-requests').send({

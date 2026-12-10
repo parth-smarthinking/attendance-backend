@@ -23,6 +23,7 @@ export class AttendanceProcessor extends WorkerHost {
       case Jobs.pushReceipts: return this.push.checkReceipts(job.data as ExpoReceiptJob);
       case Jobs.shiftReminder: return this.jobs.shiftReminders();
       case Jobs.missedCheckoutReminder: return this.jobs.missedCheckoutReminders();
+      case Jobs.teamAbsenceSummary: return this.jobs.teamAbsenceSummary();
       default: this.logger.warn(`Unknown job ${job.name}`); return null;
     }
   }

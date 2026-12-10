@@ -140,6 +140,6 @@ export class TrackingService {
     const siteIds = new Set<string>();
     for (const row of users) { if (row.site_id) siteIds.add(row.site_id); if (row.inside_site_id) siteIds.add(row.inside_site_id); }
     if (q.site_id && this.scope.isAdmin(actor)) siteIds.add(q.site_id);
-    return { users, sites: await this.sites.byIds([...siteIds]) };
+    return { users, sites: await this.sites.byIds([...siteIds], actor.companyId) };
   }
 }

@@ -31,8 +31,8 @@ const toDto = (w: Webhook, s?: Stats) => ({
 export class WebhooksService {
   constructor(private readonly db: PrismaService, private readonly audit: AuditService, private readonly config: ConfigService<Env, true>) {}
 
-  async list() {
-    const rows = await this.db.webhook.findMany({ orderBy: { createdAt: 'desc' } });
+  async list(actor: AuthUser) {
+    const rows = await this.db.webhook.findMany({ where: { companyId: actor.companyId }, orderBy: { createdAt: 'desc' } });
     const stats = await this.stats(rows.map((w) => w.id));
     return { data: rows.map((w) => toDto(w, stats.get(w.id))) };
   }
@@ -41,14 +41,14 @@ export class WebhooksService {
     const url = this.checkUrl(dto.url);
     const secret = this.newSecret();
     return this.db.$transaction(async (tx) => {
-      const row = await tx.webhook.create({ data: { url, events: dto.events, secretEncrypted: this.sealSecret(secret) } });
+      const row = await tx.webhook.create({ data: { url, events: dto.events, secretEncrypted: this.sealSecret(secret), companyId: actor.companyId } });
       await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'CREATE', entityType: 'webhook', entityId: row.id, after: toDto(row), meta }, tx);
       return { ...toDto(row), secret };
     });
   }
 
   async update(id: string, dto: UpdateWebhookDto, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.find(id);
+    const before = await this.find(id, actor);
     const secret = dto.rotate_secret ? this.newSecret() : undefined;
     return this.db.$transaction(async (tx) => {
       const row = await tx.webhook.update({ where: { id }, data: {
@@ -62,8 +62,8 @@ export class WebhooksService {
     });
   }
 
-  async deliveries(id: string, q: DeliveriesQuery) {
-    await this.find(id);
+  async deliveries(id: string, q: DeliveriesQuery, actor: AuthUser) {
+    await this.find(id, actor);
     const where: Prisma.WebhookDeliveryWhereInput = {
       webhookId: id,
       ...(q.status === 'DELIVERED' && { deliveredAt: { not: null } }),
@@ -80,8 +80,8 @@ export class WebhooksService {
     })), total, q);
   }
 
-  private async find(id: string) {
-    const row = await this.db.webhook.findUnique({ where: { id } });
+  private async find(id: string, actor: AuthUser) {
+    const row = await this.db.webhook.findFirst({ where: { id, companyId: actor.companyId } });
     if (!row) throw new AppException('NOT_FOUND', 'Webhook not found');
     return row;
   }

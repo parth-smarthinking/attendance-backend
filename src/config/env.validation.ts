@@ -49,9 +49,11 @@ export const envSchema = z
     MINIO_PUBLIC_ENDPOINT: z.string().optional().transform((v) => v || undefined),
     MINIO_PUBLIC_USE_SSL: z.union([bool, z.literal("").transform(() => undefined)]).optional(),
 
-    /** console = log the push (development), expo = Expo push service */
+    /** console = log the push (development), expo = Expo push service, fcm = Firebase Cloud Messaging (HTTP v1) */
     EXPO_ACCESS_TOKEN: z.string().optional().transform((v) => v || undefined),
-    PUSH_PROVIDER: z.enum(['console', 'expo']).default('console'),
+    PUSH_PROVIDER: z.enum(['console', 'expo', 'fcm']).default('console'),
+    /** fcm: path to the Firebase service-account JSON (Project settings > Service accounts). Keep it out of git. */
+    FIREBASE_SERVICE_ACCOUNT_PATH: z.string().optional().transform((v) => v || undefined),
 
     /** [P3] base64 of 32 random bytes; encrypts webhook secrets and face embeddings (FACE-05). Required in production. */
     DATA_ENCRYPTION_KEY: z.string().optional().transform((v) => v || undefined)
@@ -74,6 +76,9 @@ export const envSchema = z
       for (const key of ['MSG91_AUTH_KEY', 'MSG91_OTP_TEMPLATE_ID'] as const) {
         if (!env[key]?.trim()) ctx.addIssue({ code: 'custom', message: 'Required for MSG91', path: [key] });
       }
+    }
+    if (env.PUSH_PROVIDER === 'fcm' && !env.FIREBASE_SERVICE_ACCOUNT_PATH) {
+      ctx.addIssue({ code: 'custom', message: 'Required when PUSH_PROVIDER=fcm', path: ['FIREBASE_SERVICE_ACCOUNT_PATH'] });
     }
     if (env.NODE_ENV === 'production' && !env.DATA_ENCRYPTION_KEY) {
       ctx.addIssue({ code: 'custom', message: 'DATA_ENCRYPTION_KEY is required in production', path: ['DATA_ENCRYPTION_KEY'] });

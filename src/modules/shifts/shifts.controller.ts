@@ -17,20 +17,20 @@ export class ShiftsController {
   constructor(private readonly svc: ShiftsService) {}
 
   @Roles(...WEB_ROLES_ALL) @Get()
-  list(@Query() q: ListShiftsQuery) { return this.svc.list(q); }
+  list(@Query() q: ListShiftsQuery, @CurrentUser() u: AuthUser) { return this.svc.list(q, u); }
 
   @Roles(...WEB_ROLES_ALL) @Get('export')
-  export(@Query() q: ListShiftsQuery) {
+  export(@Query() q: ListShiftsQuery, @CurrentUser() u: AuthUser) {
     return exportList('Shifts', [
       ['name', 'Name'], ['start_time', 'Start'], ['end_time', 'End'],
       ['is_night_shift', 'Night shift'], ['grace_min', 'Grace (min)'], ['half_day_min', 'Half day (min)'],
       ['full_day_min', 'Full day (min)'], ['week_off_days', 'Week off'], ['users', 'Users'],
       ['is_active', 'Active'],
-    ], (page) => this.svc.list({ ...q, ...page }));
+    ], (page) => this.svc.list({ ...q, ...page }, u));
   }
 
   @Roles(...WEB_ROLES_ALL) @Get(':id')
-  async get(@Param('id', ParseUUIDPipe) id: string) { return { data: await this.svc.get(id) }; }
+  async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() u: AuthUser) { return { data: await this.svc.get(id, u) }; }
 
   @Roles(...ADMIN_ROLES) @Post()
   async create(@Body() dto: CreateShiftDto, @CurrentUser() u: AuthUser, @Meta() m: RequestMeta) {

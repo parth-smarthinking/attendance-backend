@@ -42,8 +42,9 @@ export class LeaveService {
     private readonly storage: StorageService,
   ) {}
 
-  async listTypes(q: LeaveTypesQuery, activeOnly = false) {
+  async listTypes(q: LeaveTypesQuery, actor: AuthUser, activeOnly = false) {
     const where: Prisma.LeaveTypeWhereInput = {
+      companyId: actor.companyId,
       isActive: activeOnly ? true : q.is_active,
       ...(q.search && { OR: [{ name: { contains: q.search, mode: 'insensitive' } }, { code: { contains: q.search, mode: 'insensitive' } }] }),
     };
@@ -66,11 +67,11 @@ export class LeaveService {
     };
     try {
       return await this.prisma.$transaction(async tx => {
-        const before = id ? await tx.leaveType.findUnique({ where: { id } }) : null;
+        const before = id ? await tx.leaveType.findFirst({ where: { id, companyId: actor.companyId } }) : null;
         if (id && !before) throw new AppException('NOT_FOUND', 'Leave type not found');
         const saved = id
           ? await tx.leaveType.update({ where: { id }, data })
-          : await tx.leaveType.create({ data: { ...data, code: data.code!, name: data.name!, yearlyQuota: data.yearlyQuota! } });
+          : await tx.leaveType.create({ data: { ...data, code: data.code!, name: data.name!, yearlyQuota: data.yearlyQuota!, companyId: actor.companyId } });
         await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: id ? 'UPDATE' : 'CREATE', entityType: 'leave_type', entityId: saved.id, before: before && typeDto(before), after: typeDto(saved), meta }, tx);
         return typeDto(saved);
       });
@@ -109,8 +110,8 @@ export class LeaveService {
     if (!reason || dto.days === 0 || !Number.isInteger(dto.days * 2)) invalid('Enter a reason and a nonzero multiple of half a day');
     return this.prisma.$transaction(async tx => {
       await this.days.lockUser(tx, dto.user_id);
-      const user = await tx.user.findFirst({ where: { id: dto.user_id, deletedAt: null } });
-      const type = await tx.leaveType.findUnique({ where: { id: dto.leave_type_id } });
+      const user = await tx.user.findFirst({ where: { id: dto.user_id, deletedAt: null, companyId: actor.companyId } });
+      const type = await tx.leaveType.findFirst({ where: { id: dto.leave_type_id, companyId: actor.companyId } });
       if (!user || !type) throw new AppException('NOT_FOUND', 'User or leave type not found');
       const before = await this.balance(tx, user.id, type, dto.year);
       if (+(before.balance ?? 0) + dto.days < 0) conflict('Adjustment would make the balance negative');
@@ -150,7 +151,7 @@ export class LeaveService {
     try {
       return await this.prisma.$transaction(async tx => {
         await this.days.lockUser(tx, actor.id);
-        const type = await tx.leaveType.findUnique({ where: { id: dto.leave_type_id } });
+        const type = await tx.leaveType.findFirst({ where: { id: dto.leave_type_id, companyId: actor.companyId } });
         if (!type?.isActive) throw new AppException('NOT_FOUND', 'Active leave type not found');
         if (dto.is_half_day && !type.allowHalfDay) invalid('This leave type does not allow half days');
         const dates = await this.workingDates(tx, actor.id, dto.from_date, dto.to_date);
@@ -178,7 +179,7 @@ export class LeaveService {
     if (action === 'REJECTED' && !reason) invalid('A rejection remark is required');
     const today = await this.days.businessDate();
     return this.prisma.$transaction(async tx => {
-      const keyFields = await tx.leaveRequest.findUnique({ where: { id }, select: { userId: true } });
+      const keyFields = await tx.leaveRequest.findFirst({ where: { id, user: { companyId: actor.companyId } }, select: { userId: true } });
       if (!keyFields) throw new AppException('NOT_FOUND', 'Leave request not found');
       if (action === 'CANCELLED') {
         if (keyFields.userId !== actor.id) throw new AppException('NOT_FOUND', 'Leave request not found');
@@ -233,7 +234,7 @@ export class LeaveService {
   private async workingDates(tx: Tx, userId: string, from: string, to: string) {
     const sites = await tx.userSite.findMany({ where: { userId }, select: { siteId: true } });
     const holidays = await tx.holiday.findMany({
-      where: { holidayDate: { gte: dateOnly(from), lte: dateOnly(to) }, OR: [{ siteId: null }, { siteId: { in: sites.map(site => site.siteId) } }] },
+      where: { holidayDate: { gte: dateOnly(from), lte: dateOnly(to) }, company: { users: { some: { id: userId } } }, OR: [{ siteId: null }, { siteId: { in: sites.map(site => site.siteId) } }] },
       select: { holidayDate: true },
     });
     const off = new Set(holidays.map(holiday => ymd(holiday.holidayDate)));
@@ -263,7 +264,8 @@ export class LeaveService {
       INSERT INTO leave_balances (user_id, leave_type_id, year, opening, credited)
       SELECT employee.user_id, t.id, ${year}::smallint, GREATEST(0, LEAST(COALESCE(previous.balance, 0), t.carry_forward_max)), t.yearly_quota
       FROM unnest(${userIds}::uuid[]) AS employee(user_id)
-      CROSS JOIN leave_types t
+      JOIN users u ON u.id = employee.user_id
+      JOIN leave_types t ON t.company_id = u.company_id
       LEFT JOIN leave_balances previous ON previous.user_id = employee.user_id AND previous.leave_type_id = t.id AND previous.year = ${year - 1}::smallint
       WHERE t.is_active AND (${typeId ?? null}::uuid IS NULL OR t.id = ${typeId ?? null}::uuid)
       ORDER BY employee.user_id, t.id

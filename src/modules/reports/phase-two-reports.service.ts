@@ -54,7 +54,7 @@ export class PhaseTwoReportsService {
       } },
       orderBy: [{ employeeCode: 'asc' }, { id: 'asc' }], take,
     });
-    const types = await this.db.leaveType.findMany({ where: { id: f.leave_type_id }, orderBy: { code: 'asc' } });
+    const types = await this.db.leaveType.findMany({ where: { id: f.leave_type_id, companyId: actor.companyId }, orderBy: { code: 'asc' } });
     const rows: ReportRow[] = [];
     for (const user of users) {
       const current = new Map(user.leaveBalances.filter(row => row.year === year).map(row => [row.leaveTypeId, row]));

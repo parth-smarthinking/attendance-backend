@@ -11,5 +11,7 @@ export async function resetDb(prisma: PrismaService): Promise<void> {
   await prisma.$transaction([
     prisma.$executeRawUnsafe(`SET LOCAL session_replication_role = replica`),
     prisma.$executeRawUnsafe(`TRUNCATE ${list} RESTART IDENTITY CASCADE`),
+    // ORG-01: the default company owns everything created without a company (as after the migration)
+    prisma.$executeRawUnsafe(`INSERT INTO companies (id, code, name) VALUES ('00000000-0000-0000-0000-000000000001', 'DEFAULT', 'Default company')`),
   ]);
 }

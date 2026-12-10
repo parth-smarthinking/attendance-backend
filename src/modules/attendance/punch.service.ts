@@ -10,6 +10,7 @@ import type { RequestMeta } from '../../common/utils/request';
 import { businessDateString, dateOnly, wallClock, ymd } from '../../common/utils/time';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.service';
+import { FaceVerifierService, type FaceCheck } from '../face/face-verifier.service';
 import { SettingsService } from '../settings/settings.service';
 import { GeofenceService, type SiteMatch } from '../sites/geofence.service';
 import { ShiftResolver } from '../shifts/shift-resolver.service';
@@ -62,6 +63,7 @@ export class PunchService {
     private readonly days: AttendanceDayService,
     private readonly shifts: ShiftResolver,
     private readonly storage: StorageService,
+    private readonly face: FaceVerifierService,
   ) {}
 
   async punch(type: PunchType, actor: AuthUser, dto: PunchDto, file: Express.Multer.File | undefined, meta: RequestMeta, offline = false): Promise<PunchResult> {
@@ -69,6 +71,8 @@ export class PunchService {
     const at = offline ? new Date(dto.location_time) : now;
     const tz = await this.days.timezone(); // warm the settings cache before reserving a database connection
     let uploadedKey: string | undefined;
+    // FACE-02: ask the face service before taking the user lock; the result is applied after the selfie check (step 11).
+    const face = file && file.size > 0 && file.size <= MAX_SELFIE_BYTES && sniffImage(file.buffer) ? await this.face.verify(actor.id, file.buffer) : null;
 
     type Outcome = { data: PunchResult } | { error: { code: BlockReason; message: string; details?: Record<string, unknown> } };
     const outcome = await this.prisma.$transaction(async (tx): Promise<Outcome> => {
@@ -106,12 +110,13 @@ export class PunchService {
         const site = await this.checkLocation(tx, actor.id, dto, at);
         const dateYmd = await this.checkWindowAndState(tx, type, actor.id, at, tz, offline);
         const selfie = await this.checkSelfie(file);
+        this.checkFace(face);
         const punchId = randomUUID();
         const month = businessDateString(at, tz).slice(0, 7).replace('-', '/');
         const selfieKey = `selfies/${month}/${actor.id}/${punchId}.jpg`;
         await this.storage.put(selfieKey, selfie, 'image/jpeg');
         uploadedKey = selfieKey;
-        result = { data: await this.save(tx, { type, actor, dto, device: device!, site, dateYmd, selfieKey, punchId, meta, at, receivedAt: now, offline }) };
+        result = { data: await this.save(tx, { type, actor, dto, device: device!, site, dateYmd, selfieKey, punchId, meta, at, receivedAt: now, offline, face }) };
       } catch (err) {
         if (!(err instanceof Block)) throw err;
         await this.recordBlocked(actor.id, type, dto, device, meta, err, tx);
@@ -290,23 +295,33 @@ export class PunchService {
     }
   }
 
+  /** FACE-03/04: a mismatch or a failed liveness check blocks the punch. */
+  private checkFace(face: FaceCheck | null) {
+    if (face?.block) throw new Block(face.block.reason, face.block.message, { face_score: face.score, liveness_score: face.liveness });
+  }
+
   private async save(tx: Prisma.TransactionClient, a: {
     type: PunchType; actor: AuthUser; dto: PunchDto; device: Device; site: SiteMatch;
-    dateYmd: string; selfieKey: string; punchId: string; meta: RequestMeta; at: Date; receivedAt: Date; offline: boolean;
+    dateYmd: string; selfieKey: string; punchId: string; meta: RequestMeta; at: Date; receivedAt: Date; offline: boolean; face: FaceCheck | null;
   }): Promise<PunchResult> {
-    const { type, actor, dto, device, site, dateYmd, selfieKey, punchId, meta, at, receivedAt, offline } = a;
+    const { type, actor, dto, device, site, dateYmd, selfieKey, punchId, meta, at, receivedAt, offline, face } = a;
+    // FACE-04: a weak match is accepted but flagged for review.
+    const suspicious = face?.result === 'LOW_CONFIDENCE';
     const diffMin = await this.settings.get('phone_time_diff_flag_min');
     const day = await this.days.ensureDay(tx, actor.id, dateYmd);
     const timeMismatch = Math.abs(at.getTime() - new Date(dto.device_time).getTime()) > diffMin * 60_000;
     await tx.$executeRaw(Prisma.sql`
       INSERT INTO punches (id, user_id, attendance_day_id, punch_type, source, server_time, device_time, location_time, location,
                            latitude, longitude, accuracy_m, altitude_m, provider, site_id, distance_from_site_m, device_id, is_mocked,
-                           selfie_key, time_mismatch, idempotency_key, created_by, ip_address, app_version, is_offline, synced_at, updated_at)
+                           selfie_key, time_mismatch, idempotency_key, created_by, ip_address, app_version, is_offline, synced_at,
+                           face_score, liveness_score, face_result, review_status, review_remark, updated_at)
       VALUES (${punchId}::uuid, ${actor.id}::uuid, ${day.id}::uuid, ${type}::punch_type, ${offline ? 'OFFLINE_SYNC' : 'MOBILE'}::punch_source, ${at}, ${new Date(dto.device_time)}, ${new Date(dto.location_time)},
               ST_SetSRID(ST_MakePoint(${dto.longitude}::float8, ${dto.latitude}::float8), 4326)::geography,
               ${round6(dto.latitude)}::numeric, ${round6(dto.longitude)}::numeric, ${dto.accuracy_m}::numeric, ${dto.altitude_m ?? null}::numeric,
               ${dto.provider ?? null}, ${site.id}::uuid, ${round2(site.distanceToCenterM)}::numeric, ${device.id}::uuid, false,
-              ${selfieKey}, ${timeMismatch}, ${dto.idempotency_key}::uuid, ${actor.id}::uuid, ${meta.ip}::inet, ${meta.appVersion}, ${offline}, ${offline ? receivedAt : null}, now())`);
+              ${selfieKey}, ${timeMismatch}, ${dto.idempotency_key}::uuid, ${actor.id}::uuid, ${meta.ip}::inet, ${meta.appVersion}, ${offline}, ${offline ? receivedAt : null},
+              ${face?.score ?? null}::numeric, ${face?.liveness ?? null}::numeric, ${face?.result ?? 'NOT_CHECKED'}::face_result,
+              ${suspicious ? 'SUSPICIOUS' : 'NONE'}::punch_review, ${suspicious ? `Face match ${face!.score} is below the review level` : null}, now())`);
 
     await tx.attendanceDay.update({
       where: { id: day.id },

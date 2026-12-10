@@ -11,11 +11,17 @@ import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { hmacHex } from '../src/common/utils/crypto';
 import { encryptionKey, open } from '../src/common/utils/secret-box';
-import { addDays, businessDateString, dateOnly } from '../src/common/utils/time';
+import { addDays, businessDateString, dateOnly, toDbTime, wallClock } from '../src/common/utils/time';
 import type { UserRole } from '../src/generated/prisma/client';
 import { PrismaService } from '../src/infra/prisma/prisma.service';
 import { TokenService } from '../src/modules/auth/token.service';
 import { WebhookDeliveryService } from '../src/modules/integrations/webhook-delivery.service';
+import { HrmsSyncService } from '../src/modules/integrations/hrms-sync.service';
+import { StorageService } from '../src/infra/storage/storage.service';
+import { PushService } from '../src/infra/push/push.service';
+import { AlertDeliveryService } from '../src/modules/alerts/alert-delivery.service';
+import { AlertService } from '../src/modules/alerts/alert.service';
+import { AttendanceJobsService } from '../src/modules/attendance/core/attendance-jobs.service';
 import { resetDb } from './reset-db';
 
 /** Records what it receives; answers with `status`. */
@@ -330,6 +336,339 @@ describe('Phase 3 automation and integrations', () => {
       expect(await db.auditLog.findFirst({ where: { action: 'FACE_RESET' } })).toMatchObject({ reason: 'New glasses' });
       expect((await enrol('hr').expect(200)).body.data.status).toBe('ACTIVE');
       expect(await db.auditLog.count({ where: { action: 'FACE_RE_ENROL' } })).toBe(1);
+    });
+  });
+  describe('face check at check-in and check-out (FACE-02..04)', () => {
+    let face: Server | undefined;
+    let calls = 0;
+    let mode: 'ok' | 'low' | 'mismatch' | 'spoof' | 'none' = 'ok';
+    let jpeg: Buffer;
+    const phones: Record<string, { token: string; uid: string }> = {};
+    const unit = (v: number[]) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
+    const reference = unit(Array.from({ length: 512 }, (_, i) => Math.sin(i + 1)));
+    const other = (() => {
+      const v = Array.from({ length: 512 }, (_, i) => Math.sin(i * 7 + 1));
+      const d = v.reduce((a, x, i) => a + x * reference[i], 0);
+      return unit(v.map((x, i) => x - d * reference[i]));
+    })();
+    const blend = (cos: number) => reference.map((x, i) => cos * x + Math.sqrt(1 - cos * cos) * other[i]);
+    const punch = (as: string, path: 'check-in' | 'check-out') => {
+      const now = new Date().toISOString();
+      const r = http().post(`/api/v1/attendance/${path}`).set('Authorization', 'Bearer ' + phones[as].token).set('X-Device-Id', phones[as].uid);
+      const fields = { idempotency_key: randomUUID(), latitude: 23, longitude: 72, accuracy_m: 10, location_time: now, device_time: now, is_mocked: false, is_rooted: false };
+      for (const [k, v] of Object.entries(fields)) r.field(k, String(v));
+      return r.attach('selfie', jpeg, { filename: 'selfie.jpg', contentType: 'image/jpeg' });
+    };
+    const startFace = async () => {
+      face = await listen((r, body, res) => {
+        calls++;
+        const images = (body.toString('latin1').match(/name="images"/g) ?? []).length;
+        const one = () => mode === 'ok' ? { embedding: reference, liveness: 0.98, face_count: 1 }
+          : mode === 'low' ? { embedding: blend(0.65), liveness: 0.98, face_count: 1 }
+          : mode === 'mismatch' ? { embedding: other, liveness: 0.98, face_count: 1 }
+          : mode === 'spoof' ? { embedding: reference, liveness: 0.05, face_count: 1 }
+          : { liveness: 0.9, face_count: 0 };
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ model_version: 'arcface-test', faces: Array.from({ length: images }, one) }));
+      }, 47123);
+    };
+
+    beforeAll(async () => {
+      jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 190, g: 140, b: 110 } } }).jpeg().toBuffer();
+      await startFace();
+      const tz = 'Asia/Kolkata';
+      const [start, end] = [wallClock(new Date(Date.now() - 30 * 60_000), tz), wallClock(new Date(Date.now() + 8 * 3_600_000), tz)];
+      const shift = await db.shift.create({ data: { name: 'Face shift', startTime: toDbTime(start), endTime: toDbTime(end), isNightShift: end < start, weekOffDays: [] } });
+      const site = (await req('owner', 'post', '/sites').send({ code: 'FACE', name: 'Face site', geofence_type: 'CIRCLE', center: { lat: 23, lng: 72 }, radius_m: 100 }).expect(201)).body.data;
+      const walker = await create('walker', 'EMPLOYEE', staff.manager.id);
+      for (const [name, id] of [['worker', staff.worker.id], ['seller', staff.seller.id], ['walker', walker]] as const) {
+        await db.userShift.create({ data: { userId: id, shiftId: shift.id, effectiveFrom: dateOnly(addDays(today, -30)) } });
+        await db.userSite.create({ data: { userId: id, siteId: site.id, isPrimary: true } });
+        const device = await db.device.create({ data: { userId: id, deviceUid: randomUUID(), platform: 'ANDROID', status: 'APPROVED', appVersion: '1.0.0' } });
+        const user = await db.user.findUniqueOrThrow({ where: { id } });
+        const { access_token } = await app.get(TokenService).issueForLogin(user, device.id, { ip: null, requestId: null, userAgent: null, deviceUid: device.deviceUid, appVersion: null });
+        phones[name] = { token: access_token, uid: device.deviceUid };
+      }
+    });
+    afterAll(() => close(face));
+
+    it('blocks a different face, a missing face and a photo of a photo, and records why', async () => {
+      mode = 'mismatch';
+      expect((await punch('worker', 'check-in').expect(422)).body.error).toMatchObject({ code: 'FACE_MISMATCH', details: { face_score: 0 } });
+      mode = 'none';
+      expect((await punch('worker', 'check-in').expect(422)).body.error.message).toContain('No face');
+      mode = 'spoof';
+      expect((await punch('worker', 'check-in').expect(422)).body.error.code).toBe('LIVENESS_FAILED');
+      const reasons = (await db.blockedAttempt.findMany({ where: { userId: staff.worker.id, reason: { in: ['FACE_MISMATCH', 'LIVENESS_FAILED'] } } })).map((b) => b.reason);
+      expect(reasons.sort()).toEqual(['FACE_MISMATCH', 'FACE_MISMATCH', 'LIVENESS_FAILED']);
+      expect(await db.punch.count({ where: { userId: staff.worker.id, faceResult: { not: null } } })).toBe(0);
+    });
+
+    it('accepts a weak match but flags it for review; a strong match is MATCH', async () => {
+      mode = 'low';
+      const checkIn = (await punch('worker', 'check-in').expect(201)).body.data;
+      const low = await db.punch.findUniqueOrThrow({ where: { id: checkIn.punch_id } });
+      expect(low).toMatchObject({ faceResult: 'LOW_CONFIDENCE', reviewStatus: 'SUSPICIOUS' });
+      expect(Number(low.faceScore)).toBeCloseTo(0.65, 2);
+      expect(Number(low.livenessScore)).toBe(0.98);
+      mode = 'ok';
+      const checkOut = (await punch('worker', 'check-out').expect(201)).body.data;
+      const match = await db.punch.findUniqueOrThrow({ where: { id: checkOut.punch_id } });
+      expect(match).toMatchObject({ faceResult: 'MATCH', reviewStatus: 'NONE' });
+      expect(Number(match.faceScore)).toBeGreaterThan(0.99);
+
+      const list = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=LOW_CONFIDENCE`).expect(200)).body.data;
+      expect(list.map((p: { id: string }) => p.id)).toEqual([checkIn.punch_id]);
+      expect(list[0]).toMatchObject({ face_result: 'LOW_CONFIDENCE', review_status: 'SUSPICIOUS' });
+      // weakest match first (punches without a score sort last)
+      const sorted = (await req('hr', 'get', `/punches?from=${today}&to=${today}&sort=face_score`).expect(200)).body.data;
+      expect(sorted.slice(0, 2).map((p: { id: string }) => p.id)).toEqual([checkIn.punch_id, checkOut.punch_id]);
+    });
+
+    it('people without a face profile are not checked, and the service is not even asked', async () => {
+      const before = calls;
+      const res = (await punch('walker', 'check-in').expect(201)).body.data;
+      expect(calls).toBe(before);
+      expect(await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).toMatchObject({ faceResult: 'NOT_CHECKED', faceScore: null });
+      const notChecked = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=NOT_CHECKED`).expect(200)).body.data;
+      expect(notChecked.map((p: { id: string }) => p.id)).toContain(res.punch_id);
+    });
+
+    it('a face service outage never stops attendance', async () => {
+      mode = 'ok';
+      const enrol = req('hr', 'post', `/users/${staff.seller.id}/face/enrol`);
+      for (let i = 0; i < 3; i++) enrol.attach('photos', jpeg, { filename: `p${i}.jpg`, contentType: 'image/jpeg' });
+      await enrol.expect(200);
+      await close(face);
+      face = undefined;
+      const res = (await punch('seller', 'check-in').expect(201)).body.data;
+      expect(await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).toMatchObject({ faceResult: 'NOT_CHECKED', reviewStatus: 'NONE' });
+    });
+  });
+
+  describe('HRMS sync (INT-03)', () => {
+    const csv = (...lines: string[]) => Buffer.from(['employee_code,full_name,phone,email,role,department_code,manager_employee_code,designation,date_of_joining,site_codes,shift_name,status,date_of_leaving', ...lines].join('\n') + '\n');
+    const upload = (as: string, file: Buffer, name = 'hr.csv') => req(as, 'post', '/hrms-sync/runs').attach('file', file, { filename: name, contentType: 'text/csv' });
+
+    beforeAll(async () => {
+      await db.shift.create({ data: { name: 'General', startTime: toDbTime('09:00'), endTime: toDbTime('18:00'), weekOffDays: [] } });
+      await req('owner', 'post', '/sites').send({ code: 'HQ3', name: 'HQ3', geofence_type: 'CIRCLE', center: { lat: 19, lng: 73 }, radius_m: 100 }).expect(201);
+    });
+
+    it('a template is available to Super Admins only', async () => {
+      await req('hr', 'get', '/hrms-sync/template').expect(403);
+      const t = await req('owner', 'get', '/hrms-sync/template').expect(200);
+      expect(t.text.split('\n')[0]).toMatch(/,status,date_of_leaving$/);
+    });
+
+    it('creates joiners, updates people, deactivates leavers and refuses admin rows, row by row', async () => {
+      await upload('hr', csv('X,Y,+919700000009,,EMPLOYEE,OPS,,,,HQ3,General,,')).expect(403);
+      const tokenVersion = (await db.user.findUniqueOrThrow({ where: { id: staff.seller.id } })).tokenVersion;
+      const run = (await upload('owner', csv(
+        'NEWJOIN,New Joiner,+919700000001,,EMPLOYEE,OPS,MANAGER,Operator,2026-01-01,HQ3,General,,',
+        'SELLER,,,,,,,,,,,INACTIVE,',
+        'HR,,,,,,,,,,,INACTIVE,',
+        'GHOST,,,,,,,,,,,,2020-01-01',
+        'WORKER,,,,,,,Senior operator,,,,,',
+        'NEWJOIN,Again,+919700000002,,EMPLOYEE,OPS,,,,HQ3,General,,',
+        'BOSS,Big Boss,+919700000003,boss@example.com,SUPER_ADMIN,,,,,,,,',
+        'WALKER,,,,,,,,,,,,2999-01-01',
+      )).expect(201)).body.data;
+      expect(run).toMatchObject({ source: 'UPLOAD', status: 'COMPLETED', created: 1, updated: 2, deactivated: 1, errors: 4, total_rows: 8 });
+      expect(run.results.map((r: { row: number; result: string }) => `${r.row}:${r.result}`)).toEqual([
+        '2:Created', '3:Deactivated', '4:Error', '5:Error', '6:Updated', '7:Error', '8:Error', '9:Updated',
+      ]);
+      expect(run.results.find((r: { row: number }) => r.row === 4).message).toContain('Admin');
+      expect(run.results.find((r: { row: number }) => r.row === 5).message).toContain('Unknown employee');
+      const seller = await db.user.findUniqueOrThrow({ where: { id: staff.seller.id } });
+      expect(seller.status).toBe('INACTIVE');
+      expect(seller.tokenVersion).toBeGreaterThan(tokenVersion);
+      expect(await db.user.findFirstOrThrow({ where: { employeeCode: 'NEWJOIN' } })).toMatchObject({ fullName: 'New Joiner', managerId: staff.manager.id });
+      expect((await db.user.findUniqueOrThrow({ where: { id: staff.worker.id } })).designation).toBe('Senior operator');
+      expect(await db.user.count({ where: { employeeCode: 'BOSS' } })).toBe(0);
+
+      const list = (await req('owner', 'get', '/hrms-sync/runs').expect(200)).body;
+      expect(list.data[0]).toMatchObject({ id: run.id, file_name: 'hr.csv' });
+      expect(list.data[0].results).toBeUndefined();
+      expect((await req('owner', 'get', `/hrms-sync/runs/${run.id}`).expect(200)).body.data.results).toHaveLength(8);
+    });
+
+    it('rehires with status ACTIVE and refuses a broken file as a whole', async () => {
+      const rehire = (await upload('owner', csv('SELLER,,,,,,,,,,,ACTIVE,')).expect(201)).body.data;
+      expect(rehire).toMatchObject({ status: 'COMPLETED', reactivated: 1, updated: 0 });
+      expect((await db.user.findUniqueOrThrow({ where: { id: staff.seller.id } })).status).toBe('ACTIVE');
+      const broken = (await upload('owner', Buffer.from('name,phone\nA,B\n')).expect(201)).body.data;
+      expect(broken).toMatchObject({ status: 'FAILED', total_rows: 0 });
+      expect(broken.error_message).toContain('employee_code');
+    });
+
+    it('the HR system can push a file with an hrms:write API key', async () => {
+      const key = (await req('owner', 'post', '/api-clients').send({ name: 'HRMS', scopes: ['hrms:write'] }).expect(201)).body.data.key;
+      const payrollOnly = (await req('owner', 'post', '/api-clients').send({ name: 'Payroll 2' }).expect(201)).body.data.key;
+      const file = csv('APIJOIN,Api Joiner,+919700000004,,EMPLOYEE,OPS,,,,HQ3,General,,');
+      await http().post('/api/v1/integrations/hrms/files').set('X-Api-Key', payrollOnly).attach('file', file, { filename: 'a.csv' }).expect(403);
+      const run = (await http().post('/api/v1/integrations/hrms/files').set('X-Api-Key', key).attach('file', file, { filename: 'a.csv' }).expect(200)).body.data;
+      expect(run).toMatchObject({ source: 'API', status: 'COMPLETED', created: 1, actor_id: staff.owner.id });
+      expect(run.api_client_id).toBeTruthy();
+    });
+
+    it('the nightly job processes the storage inbox and moves each file away', async () => {
+      const storage = app.get(StorageService);
+      await storage.put('hrms/inbox/2026-12-10.csv', csv('INBOXJOIN,Inbox Joiner,+919700000005,,EMPLOYEE,OPS,,,,HQ3,General,,'), 'text/csv');
+      expect(await app.get(HrmsSyncService).processInbox()).toBe(1);
+      expect(await storage.list('hrms/inbox/')).toEqual([]);
+      const moved = await storage.list('hrms/processed/');
+      expect(moved).toHaveLength(1);
+      expect(moved[0]).toMatch(/2026-12-10\.csv$/);
+      expect(await db.user.count({ where: { employeeCode: 'INBOXJOIN' } })).toBe(1);
+      expect(await db.hrmsSyncRun.findFirstOrThrow({ where: { source: 'INBOX' } })).toMatchObject({ status: 'COMPLETED', created: 1 });
+      for (const k of moved) await storage.delete(k);
+    });
+  });
+
+  describe('multiple companies (ORG-01)', () => {
+    let other: { id: string; adminId: string; token: string };
+    const as = (method: 'get' | 'post' | 'patch', url: string) => http()[method]('/api/v1' + url).set('Authorization', 'Bearer ' + other.token);
+
+    beforeAll(async () => {
+      await req('hr', 'post', '/companies').send({ code: 'BETA', name: 'Beta Ltd', super_admin: { employee_code: 'B-OWNER', full_name: 'Beta Owner', phone: '+919811111111', email: 'owner@beta.example' } }).expect(403);
+      const res = (await req('owner', 'post', '/companies').send({
+        code: 'beta', name: 'Beta Ltd', super_admin: { employee_code: 'B-OWNER', full_name: 'Beta Owner', phone: '+919811111111', email: 'owner@beta.example' },
+      }).expect(201)).body.data;
+      expect(res).toMatchObject({ code: 'BETA', is_default: false, super_admin: { role: 'SUPER_ADMIN' } });
+      const user = await db.user.findUniqueOrThrow({ where: { id: res.super_admin.id } });
+      expect(user.companyId).toBe(res.id);
+      const { access_token } = await app.get(TokenService).issueForLogin(user, null, { ip: null, requestId: null, userAgent: null, deviceUid: null, appVersion: null });
+      other = { id: res.id, adminId: user.id, token: access_token };
+    });
+
+    it('company codes are unique and only default-company Super Admins manage companies', async () => {
+      await req('owner', 'post', '/companies').send({ code: 'BETA', name: 'Again', super_admin: { employee_code: 'B2', full_name: 'B2', phone: '+919811111112', email: 'b2@beta.example' } }).expect(409);
+      await as('get', '/companies').expect(403);
+      expect((await as('get', '/companies/current').expect(200)).body.data).toMatchObject({ id: other.id, name: 'Beta Ltd' });
+      const all = (await req('owner', 'get', '/companies').expect(200)).body.data;
+      expect(all.map((c: { code: string }) => c.code).sort()).toEqual(['BETA', 'DEFAULT']);
+      expect(all.find((c: { code: string }) => c.code === 'BETA').people).toBe(1);
+    });
+
+    it('people, setup records and logs of one company are invisible to another', async () => {
+      const users = (await as('get', '/users').expect(200)).body.data;
+      expect(users.map((u: { id: string }) => u.id)).toEqual([other.adminId]);
+      await as('get', `/users/${staff.worker.id}`).expect(404);
+      await as('patch', `/users/${staff.worker.id}`).send({ designation: 'x' }).expect(404);
+      expect((await as('get', '/sites').expect(200)).body.data).toEqual([]);
+      expect((await as('get', '/shifts').expect(200)).body.data).toEqual([]);
+      expect((await as('get', '/departments').expect(200)).body.data).toEqual([]);
+      expect((await as('get', '/leave-types').expect(200)).body.data).toEqual([]);
+      expect((await as('get', `/punches?from=${today}&to=${today}`).expect(200)).body.data).toEqual([]);
+      expect((await as('get', '/api-clients').expect(200)).body.data).toEqual([]);
+      expect((await as('get', '/webhooks').expect(200)).body.data).toEqual([]);
+      expect((await as('get', '/hrms-sync/runs').expect(200)).body.data).toEqual([]);
+      const audit = (await as('get', '/audit-logs').expect(200)).body.data;
+      expect(audit.every((a: { actor: { id: string } | null }) => a.actor?.id === other.adminId)).toBe(true);
+      const ownerSite = (await req('owner', 'get', '/sites').expect(200)).body.data[0];
+      await as('get', `/sites/${ownerSite.id}`).expect(404);
+    });
+
+    it('codes are unique per company, and records from another company cannot be used', async () => {
+      const site = (await as('post', '/sites').send({ code: 'FACE', name: 'Beta face site', geofence_type: 'CIRCLE', center: { lat: 12, lng: 77 }, radius_m: 100 }).expect(201)).body.data;
+      const ownerDept = await db.department.findFirstOrThrow({ where: { code: 'OPS' } });
+      await as('post', '/departments').send({ name: ownerDept.name, code: ownerDept.code }).expect(201);
+      const bad = await as('post', '/users').send({ employee_code: 'B-EMP1', full_name: 'Beta One', phone: '+919811111113', department_id: ownerDept.id, is_attendance_tracked: false }).expect(400);
+      expect(JSON.stringify(bad.body.error)).toContain('department_id');
+      const ownerSite = (await req('owner', 'get', '/sites').expect(200)).body.data.find((s: { code: string }) => s.code === 'FACE');
+      const shift = (await as('post', '/shifts').send({ name: 'General', start_time: '09:00', end_time: '18:00' }).expect(201)).body.data;
+      await as('post', '/users').send({ employee_code: 'B-EMP2', full_name: 'Beta Two', phone: '+919811111114', site_ids: [ownerSite.id], primary_site_id: ownerSite.id, shift_id: shift.id }).expect(400);
+      const emp = (await as('post', '/users').send({ employee_code: 'B-EMP3', full_name: 'Beta Three', phone: '+919811111115', site_ids: [site.id], primary_site_id: site.id, shift_id: shift.id }).expect(201)).body.data;
+      expect((await db.user.findUniqueOrThrow({ where: { id: emp.id } })).companyId).toBe(other.id);
+      // people's records take the person's company automatically
+      const device = await db.device.create({ data: { userId: emp.id, deviceUid: randomUUID(), platform: 'ANDROID' } });
+      expect(device.companyId).toBe(other.id);
+    });
+
+    it('webhooks only hear about their own company', async () => {
+      const receiver = await listen((_r, _b, res) => res.end('ok'));
+      const url = `http://127.0.0.1:${(receiver.address() as { port: number }).port}/hook`;
+      const hook = (await as('post', '/webhooks').send({ url, events: ['alert.created'] }).expect(201)).body.data;
+      const betaUser = await db.user.findFirstOrThrow({ where: { employeeCode: 'B-EMP3' } });
+      await db.alert.create({ data: { userId: staff.worker.id, alertType: 'NEW_DEVICE', severity: 'LOW', message: 'Default company' } });
+      await db.alert.create({ data: { userId: betaUser.id, alertType: 'NEW_DEVICE', severity: 'LOW', message: 'Beta' } });
+      const queued = await db.webhookDelivery.findMany({ where: { webhookId: hook.id } });
+      expect(queued.map((d) => (d.payload as { user_id: string }).user_id)).toEqual([betaUser.id]);
+      await close(receiver);
+    });
+
+    it('a deactivated company is locked out; the default company cannot be deactivated', async () => {
+      await req('owner', 'patch', '/companies/00000000-0000-0000-0000-000000000001').send({ is_active: false }).expect(409);
+      await req('owner', 'patch', `/companies/${other.id}`).send({ is_active: false }).expect(200);
+      expect((await as('get', '/companies/current').expect(403)).body.error.code).toBe('USER_INACTIVE');
+      await req('owner', 'patch', `/companies/${other.id}`).send({ is_active: true }).expect(200);
+      await as('get', '/companies/current').expect(200);
+    });
+  });
+
+  describe('push notifications (NTF-01, push part)', () => {
+    // one approved phone per person: reuse it when the person already has one
+    const phone = async (userId: string, token: string) =>
+      (await db.device.updateMany({ where: { userId, status: 'APPROVED' }, data: { pushToken: token } })).count
+      || db.device.create({ data: { userId, deviceUid: randomUUID(), platform: 'ANDROID', status: 'APPROVED', pushToken: token } });
+
+    it('managers get a morning list of who was absent yesterday, once a day', async () => {
+      const yesterday = addDays(today, -1);
+      await db.attendanceDay.upsert({
+        where: { userId_attendanceDate: { userId: staff.worker.id, attendanceDate: dateOnly(yesterday) } },
+        create: { userId: staff.worker.id, attendanceDate: dateOnly(yesterday), status: 'ABSENT' },
+        update: { status: 'ABSENT' },
+      });
+      const jobs = app.get(AttendanceJobsService, { strict: false });
+      expect(await jobs.teamAbsenceSummary()).toBe(1);
+      expect(await jobs.teamAbsenceSummary()).toBe(0);
+      const n = await db.notification.findFirstOrThrow({ where: { type: 'TEAM_ABSENT' } });
+      expect(n).toMatchObject({ userId: staff.manager.id, body: '1 of your team was absent: worker.', channel: 'PUSH' });
+    });
+
+    it('alerts, decisions and the absence list are pushed to the person\'s approved phone', async () => {
+      await phone(staff.manager.id, 'fcm-token-manager-0123456789');
+      await phone(staff.worker.id, 'fcm-token-worker-0123456789');
+      await db.notification.create({ data: { userId: staff.worker.id, type: 'LEAVE_DECIDED', title: 'Leave request updated', body: 'Your leave request was approved.', data: { leave_request_id: 'L1', status: 'APPROVED' } } });
+      // earlier tests left many alert notifications pending; put them aside so this batch is only ours
+      await db.$executeRaw`UPDATE notifications SET sent_at = now() WHERE type NOT IN ('TEAM_ABSENT', 'LEAVE_DECIDED')`;
+      // only rows older than 30 s are picked up (claim window)
+      // (replica role: the updated_at trigger would otherwise reset the back-dated time)
+      await db.$transaction([
+        db.$executeRaw`SET LOCAL session_replication_role = replica`,
+        db.$executeRaw`UPDATE notifications SET updated_at = now() - interval '1 minute', created_at = now() - interval '1 minute'`,
+      ]);
+      const push = app.get(PushService, { strict: false });
+      push.sent.length = 0;
+      await new AlertDeliveryService(db, push).deliver();
+      const byToken = Object.fromEntries(push.sent.map((m) => [m.to, m]));
+      expect(byToken['fcm-token-manager-0123456789']).toMatchObject({ title: 'Team absence yesterday', data: { type: 'TEAM_ABSENT' } });
+      expect(byToken['fcm-token-worker-0123456789']).toMatchObject({ title: 'Leave request updated', data: { type: 'LEAVE_DECIDED', leave_request_id: 'L1' } });
+      expect(await db.notification.count({ where: { type: { in: ['TEAM_ABSENT', 'LEAVE_DECIDED'] }, sentAt: null } })).toBe(0);
+    });
+
+    it('the phone registers its Firebase token; a token follows the account signed in on the phone', async () => {
+      const worker = await db.user.findUniqueOrThrow({ where: { id: staff.worker.id } });
+      const device = await db.device.findFirstOrThrow({ where: { userId: worker.id, status: 'APPROVED' } });
+      const { access_token } = await app.get(TokenService).issueForLogin(worker, device.id, { ip: null, requestId: null, userAgent: null, deviceUid: device.deviceUid, appVersion: null });
+      const save = (token: string) => http().patch('/api/v1/me/device/push-token').set('Authorization', 'Bearer ' + access_token).set('X-Device-Id', device.deviceUid).send({ push_token: token });
+      await save('not a token!').expect(400);
+      const fcm = 'dQw4w9WgXcQ:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx';
+      await save('fcm-token-manager-0123456789').expect(204); // same phone token the manager's device had
+      expect((await db.device.findFirstOrThrow({ where: { userId: staff.manager.id } })).pushToken).toBeNull();
+      await save(fcm).expect(204);
+      await save('ExponentPushToken[abc123def456]').expect(204);
+      expect((await db.device.findUniqueOrThrow({ where: { id: device.id } })).pushToken).toBe('ExponentPushToken[abc123def456]');
+    });
+
+    it('an alert about one company\'s employee only notifies that company', async () => {
+      const betaEmp = await db.user.findFirstOrThrow({ where: { employeeCode: 'B-EMP3' } });
+      const before = await db.notification.count({ where: { type: 'ALERT' } });
+      await db.$transaction((tx) => app.get(AlertService, { strict: false }).raise(tx, 'NEW_DEVICE', betaEmp.id));
+      const created = await db.notification.findMany({ where: { type: 'ALERT' }, skip: before, include: { user: { select: { companyId: true } } } });
+      expect(created.length).toBeGreaterThan(0);
+      expect(created.every((n) => n.user.companyId === betaEmp.companyId)).toBe(true);
     });
   });
 });

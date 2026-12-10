@@ -96,11 +96,11 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     const { event, id, user_id } = JSON.parse(payload) as LiveEvent;
     const sockets = [...this.namespace.sockets.values()];
     if (!events.has(event) || !sockets.length) return;
-    const employee = await this.db.user.findFirst({ where: { id: user_id, deletedAt: null }, select: { managerId: true } });
+    const employee = await this.db.user.findFirst({ where: { id: user_id, deletedAt: null }, select: { managerId: true, companyId: true } });
     if (!employee) return;
     const recipients = await this.db.user.findMany({
       where: { id: { in: [...new Set(sockets.map(socket => (socket.data.session as Session).sub))] },
-        status: 'ACTIVE', deletedAt: null, OR: [
+        status: 'ACTIVE', deletedAt: null, companyId: employee.companyId, OR: [
           { role: { in: ['SUPER_ADMIN', 'ADMIN'] } },
           ...(employee.managerId ? [{ id: employee.managerId, role: 'MANAGER' as const }] : []),
         ] },

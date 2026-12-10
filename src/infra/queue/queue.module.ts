@@ -15,7 +15,7 @@ import { Queues } from './queues';
         defaultJobOptions: { removeOnComplete: 200, removeOnFail: 500, attempts: 3, backoff: { type: 'exponential', delay: 10_000 } },
       }),
     }),
-    BullModule.registerQueue({ name: Queues.attendance }, { name: Queues.reports }, { name: Queues.maintenance }, { name: Queues.integrations }),
+    BullModule.registerQueue({ name: Queues.attendance }, { name: Queues.reports }, { name: Queues.maintenance }, { name: Queues.integrations }, { name: Queues.hrms }),
   ],
   exports: [BullModule],
 })

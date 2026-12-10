@@ -30,6 +30,7 @@ import { HolidaysModule } from './modules/holidays/holidays.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { FaceModule } from './modules/face/face.module';
+import { CompaniesModule } from './modules/companies/companies.module';
 import { RegularizationModule } from './modules/regularization/regularization.module';
 import { TrackingModule } from './modules/tracking/tracking.module';
 import { OvertimeModule } from './modules/overtime/overtime.module';
@@ -112,6 +113,7 @@ import { UsersModule } from './modules/users/users.module';
     IntegrationsModule,
     AnalyticsModule,
     FaceModule,
+    CompaniesModule,
   ],
   providers: [
     LiveGateway,

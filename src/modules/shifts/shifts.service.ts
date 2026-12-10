@@ -34,8 +34,9 @@ export class ShiftsService {
     private readonly settings: SettingsService,
   ) {}
 
-  async list(q: ListShiftsQuery) {
+  async list(q: ListShiftsQuery, actor: AuthUser) {
     const where: Prisma.ShiftWhereInput = {
+      companyId: actor.companyId,
       ...(q.is_active !== undefined && { isActive: q.is_active }),
       ...(q.search && { name: { contains: q.search, mode: 'insensitive' } }),
     };
@@ -53,8 +54,8 @@ export class ShiftsService {
     return pageOf(rows.map((r) => shiftDto(r, byShift.get(r.id) ?? 0)), total, q);
   }
 
-  async get(id: string) {
-    const s = await this.prisma.shift.findUnique({ where: { id } });
+  async get(id: string, actor: AuthUser) {
+    const s = await this.prisma.shift.findFirst({ where: { id, companyId: actor.companyId } });
     if (!s) throw new AppException('NOT_FOUND', 'Shift not found');
     return shiftDto(s);
   }
@@ -64,7 +65,7 @@ export class ShiftsService {
     this.assertMinutes(data.halfDayMin ?? 240, data.fullDayMin ?? 480);
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const s = await tx.shift.create({ data });
+        const s = await tx.shift.create({ data: { ...data, companyId: actor.companyId } });
         await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'CREATE', entityType: 'shift', entityId: s.id, after: shiftDto(s), meta }, tx);
         return shiftDto(s);
       });
@@ -79,7 +80,7 @@ export class ShiftsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM shifts WHERE id = ${id}::uuid FOR UPDATE`;
-        const before = await tx.shift.findUnique({ where: { id } });
+        const before = await tx.shift.findFirst({ where: { id, companyId: actor.companyId } });
         if (!before) throw new AppException('NOT_FOUND', 'Shift not found');
         const start = dto.start_time ?? fromDbTime(before.startTime);
         const end = dto.end_time ?? fromDbTime(before.endTime);

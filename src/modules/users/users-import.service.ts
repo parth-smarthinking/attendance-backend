@@ -65,9 +65,9 @@ export class UsersImportService {
 
     const today = businessDateString(new Date(), await this.settings.get('timezone'));
     const [depts, sites, shifts] = await Promise.all([
-      this.prisma.department.findMany({ where: { isActive: true }, select: { id: true, code: true } }),
-      this.prisma.site.findMany({ where: { deletedAt: null }, select: { id: true, code: true } }),
-      this.prisma.shift.findMany({ where: { isActive: true }, select: { id: true, name: true } }),
+      this.prisma.department.findMany({ where: { isActive: true, companyId: actor.companyId }, select: { id: true, code: true } }),
+      this.prisma.site.findMany({ where: { deletedAt: null, companyId: actor.companyId }, select: { id: true, code: true } }),
+      this.prisma.shift.findMany({ where: { isActive: true, companyId: actor.companyId }, select: { id: true, name: true } }),
     ]);
     const deptByCode = new Map(depts.map((d) => [d.code.toUpperCase(), d.id]));
     const siteByCode = new Map(sites.map((s) => [s.code.toUpperCase(), s.id]));
@@ -135,7 +135,7 @@ export class UsersImportService {
   ): Promise<'Created' | 'Updated'> {
     if (!code) throw new RowError('employee_code', 'employee_code is required');
     if (!/^[A-Za-z0-9_-]{1,30}$/.test(code)) throw new RowError('employee_code', 'employee_code must be 1-30 letters, digits, - or _');
-    const existing = await tx.user.findFirst({ where: { employeeCode: code, deletedAt: null }, include: { siteAssignments: true, shiftAssignments: true } });
+    const existing = await tx.user.findFirst({ where: { employeeCode: code, deletedAt: null, companyId: actor.companyId }, include: { siteAssignments: true, shiftAssignments: true } });
     if (!existing && !r.full_name) throw new RowError('full_name', 'full_name is required');
     if (!existing && !r.phone) throw new RowError('phone', 'phone is required');
 
@@ -150,7 +150,7 @@ export class UsersImportService {
     let managerId: string | undefined;
     const managerCode = (r.manager_employee_code ?? '').trim().toUpperCase();
     if (managerCode) {
-      const m = await tx.user.findFirst({ where: { employeeCode: managerCode, deletedAt: null }, select: { id: true } });
+      const m = await tx.user.findFirst({ where: { employeeCode: managerCode, deletedAt: null, companyId: actor.companyId }, select: { id: true } });
       if (!m) throw new RowError('manager_employee_code', `Unknown manager "${managerCode}"`);
       managerId = m.id;
     }
@@ -180,6 +180,7 @@ export class UsersImportService {
         manager_id: managerId, designation: r.designation || undefined, date_of_joining: joined || undefined,
       },
       role,
+      actor.companyId,
       existing?.id,
       tx,
     );

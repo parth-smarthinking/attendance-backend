@@ -19,12 +19,12 @@ type Row = Prisma.DeviceGetPayload<{ include: typeof include }>;
 export class DevicesService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
-  async list(q: ListDevicesQuery) {
+  async list(q: ListDevicesQuery, actor: AuthUser) {
     const where: Prisma.DeviceWhereInput = {
       ...(q.status && { status: q.status }),
       ...(q.platform && { platform: q.platform }),
       ...(q.user_id && { userId: q.user_id }),
-      user: { deletedAt: null, ...(q.search && { OR: [{ fullName: { contains: q.search, mode: 'insensitive' } }, { employeeCode: { contains: q.search, mode: 'insensitive' } }] }) },
+      user: { deletedAt: null, companyId: actor.companyId, ...(q.search && { OR: [{ fullName: { contains: q.search, mode: 'insensitive' } }, { employeeCode: { contains: q.search, mode: 'insensitive' } }] }) },
     };
     const [rows, total] = await Promise.all([
       this.prisma.device.findMany({
@@ -45,7 +45,7 @@ export class DevicesService {
 
   /** DEV-05: approving a phone revokes the user's previously approved one, atomically. */
   async approve(id: string, remark: string, actor: AuthUser, meta: RequestMeta) {
-    const device = await this.require(id);
+    const device = await this.require(id, actor);
     if (device.status === 'APPROVED') throw new AppException('CONFLICT', 'Device is already approved');
     if (device.isRooted || device.isEmulator) {
       throw new AppException('VALIDATION_ERROR', 'This device is flagged as rooted/emulator and cannot be approved (DEV-08)', { fields: ['id'] });
@@ -61,13 +61,13 @@ export class DevicesService {
   }
 
   async reject(id: string, remark: string, actor: AuthUser, meta: RequestMeta) {
-    const device = await this.require(id);
+    const device = await this.require(id, actor);
     if (device.status !== 'PENDING') throw new AppException('CONFLICT', `Only a PENDING device can be rejected (this one is ${device.status})`);
     return this.decide(device, 'REJECTED', remark, actor, meta);
   }
 
   async revoke(id: string, remark: string, actor: AuthUser, meta: RequestMeta) {
-    const device = await this.require(id);
+    const device = await this.require(id, actor);
     if (device.status !== 'APPROVED') throw new AppException('CONFLICT', `Only an APPROVED device can be revoked (this one is ${device.status})`);
     return this.decide(device, 'REVOKED', remark, actor, meta, async (tx) => {
       await tx.refreshToken.updateMany({ where: { deviceId: id, revokedAt: null }, data: { revokedAt: new Date() } });
@@ -97,12 +97,12 @@ export class DevicesService {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new AppException('CONFLICT', 'The user already has an approved device; try again');
       throw e;
     }
-    const fresh = await this.require(device.id);
+    const fresh = await this.require(device.id, actor);
     return this.toDto(fresh, null);
   }
 
-  private async require(id: string): Promise<Row> {
-    const d = await this.prisma.device.findFirst({ where: { id, user: { deletedAt: null } }, include });
+  private async require(id: string, actor: AuthUser): Promise<Row> {
+    const d = await this.prisma.device.findFirst({ where: { id, user: { deletedAt: null, companyId: actor.companyId } }, include });
     if (!d) throw new AppException('NOT_FOUND', 'Device not found');
     return d;
   }

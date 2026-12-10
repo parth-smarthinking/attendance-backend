@@ -27,7 +27,7 @@ export class FaceClientService {
 
   get configured(): boolean { return !!this.config.get('FACE_SERVICE_URL', { infer: true }); }
 
-  async embed(images: Buffer[]): Promise<EmbedResult> {
+  async embed(images: Buffer[], timeoutMs = TIMEOUT_MS): Promise<EmbedResult> {
     const base = this.config.get('FACE_SERVICE_URL', { infer: true });
     if (!base) throw new AppException('SERVICE_UNAVAILABLE', 'Face recognition is not set up on this server (FACE_SERVICE_URL)');
     const form = new FormData();
@@ -36,7 +36,7 @@ export class FaceClientService {
     let res: Response;
     try {
       res = await fetch(new URL('v1/embed', base.endsWith('/') ? base : base + '/'), {
-        method: 'POST', body: form, signal: AbortSignal.timeout(TIMEOUT_MS),
+        method: 'POST', body: form, signal: AbortSignal.timeout(timeoutMs),
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
     } catch (err) {

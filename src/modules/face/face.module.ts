@@ -8,6 +8,7 @@ import { ADMIN_ROLES, Roles } from '../../common/decorators/roles.decorator';
 import type { AuthUser } from '../../common/types/auth-user';
 import type { RequestMeta } from '../../common/utils/request';
 import { FaceClientService } from './face-client.service';
+import { FaceVerifierService } from './face-verifier.service';
 import { ENROL_PHOTOS, FaceService, MAX_PHOTO_BYTES } from './face.service';
 
 class ResetFaceDto {
@@ -40,6 +41,6 @@ export class FaceController {
   }
 }
 
-/** [P3] FACE-01/05 enrolment against the self-hosted face service. Punch-time matching (FACE-02..04) builds on this. */
-@Module({ controllers: [FaceController], providers: [FaceService, FaceClientService], exports: [FaceClientService] })
+/** [P3] FACE-01..05: enrolment, and the punch-time check used by the attendance module. */
+@Module({ controllers: [FaceController], providers: [FaceService, FaceClientService, FaceVerifierService], exports: [FaceVerifierService] })
 export class FaceModule {}

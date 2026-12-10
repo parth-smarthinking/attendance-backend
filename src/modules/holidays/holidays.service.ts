@@ -31,9 +31,10 @@ export class HolidaysService {
     private readonly settings: SettingsService,
   ) {}
 
-  async list(q: ListHolidaysQuery) {
+  async list(q: ListHolidaysQuery, actor: AuthUser) {
     const year = q.year ?? Number(new Date().toLocaleDateString('en-CA', { timeZone: await this.settings.get('timezone'), year: 'numeric' }));
     const where: Prisma.HolidayWhereInput = {
+      companyId: actor.companyId,
       holidayDate: { gte: dateOnly(`${year}-01-01`), lte: dateOnly(`${year}-12-31`) },
       ...(q.site_id && { OR: [{ siteId: q.site_id }, { siteId: null }] }),
       ...(q.search && { name: { contains: q.search, mode: 'insensitive' } }),
@@ -49,11 +50,11 @@ export class HolidaysService {
   }
 
   async create(dto: CreateHolidayDto, actor: AuthUser, meta: RequestMeta) {
-    await this.assertSite(dto.site_id);
+    await this.assertSite(actor, dto.site_id);
     try {
       return await this.prisma.$transaction(async (tx) => {
         const h = await tx.holiday.create({
-          data: { holidayDate: dateOnly(dto.holiday_date), name: dto.name.trim(), siteId: dto.site_id ?? null, isOptional: dto.is_optional ?? false },
+          data: { holidayDate: dateOnly(dto.holiday_date), name: dto.name.trim(), siteId: dto.site_id ?? null, isOptional: dto.is_optional ?? false, companyId: actor.companyId },
           include: { site: { select: { id: true, name: true } } },
         });
         await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'CREATE', entityType: 'holiday', entityId: h.id, after: toDto(h), meta }, tx);
@@ -65,8 +66,8 @@ export class HolidaysService {
   }
 
   async update(id: string, dto: UpdateHolidayDto, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.find(id);
-    if (dto.site_id) await this.assertSite(dto.site_id);
+    const before = await this.find(id, actor);
+    if (dto.site_id) await this.assertSite(actor, dto.site_id);
     try {
       return await this.prisma.$transaction(async (tx) => {
         const h = await tx.holiday.update({
@@ -88,21 +89,21 @@ export class HolidaysService {
   }
 
   async remove(id: string, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.find(id);
+    const before = await this.find(id, actor);
     await this.prisma.$transaction(async (tx) => {
       await tx.holiday.delete({ where: { id } });
       await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'DELETE', entityType: 'holiday', entityId: id, before: toDto(before), meta }, tx);
     });
   }
 
-  private async find(id: string) {
-    const h = await this.prisma.holiday.findUnique({ where: { id }, include: { site: { select: { id: true, name: true } } } });
+  private async find(id: string, actor: AuthUser) {
+    const h = await this.prisma.holiday.findFirst({ where: { id, companyId: actor.companyId }, include: { site: { select: { id: true, name: true } } } });
     if (!h) throw new AppException('NOT_FOUND', 'Holiday not found');
     return h;
   }
 
-  private async assertSite(siteId?: string | null) {
-    if (siteId && !(await this.prisma.site.count({ where: { id: siteId, deletedAt: null } }))) {
+  private async assertSite(actor: AuthUser, siteId?: string | null) {
+    if (siteId && !(await this.prisma.site.count({ where: { id: siteId, deletedAt: null, companyId: actor.companyId } }))) {
       throw new AppException('VALIDATION_ERROR', 'Unknown site_id', { fields: ['site_id'] });
     }
   }

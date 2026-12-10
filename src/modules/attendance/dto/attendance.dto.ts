@@ -15,7 +15,8 @@ export class DateParam {
 }
 
 export class PushTokenDto {
-  @IsString() @Length(10, 255) @Matches(/^Expo(nent)?PushToken\[.+\]$/, { message: 'push_token must be an Expo push token' }) push_token!: string;
+  /** an Expo push token, or a native Firebase (FCM) registration token when PUSH_PROVIDER=fcm */
+  @IsString() @Length(10, 255) @Matches(/^(Expo(nent)?PushToken\[.+\]|[A-Za-z0-9_:-]{20,255})$/, { message: 'push_token must be an Expo push token or a Firebase registration token' }) push_token!: string;
 }
 
 export class ListAttendanceQuery extends DateRangeQuery {
@@ -42,6 +43,8 @@ export class ListPunchesQuery extends DateRangeQuery {
   @IsOptional() @IsEnum(['CHECK_IN', 'CHECK_OUT', 'BREAK_OUT', 'BREAK_IN']) type?: 'CHECK_IN' | 'CHECK_OUT' | 'BREAK_OUT' | 'BREAK_IN';
   @IsOptional() @IsEnum(['NONE', 'SUSPICIOUS', 'VERIFIED']) review_status?: 'NONE' | 'SUSPICIOUS' | 'VERIFIED';
   @IsOptional() @ToBoolean() @IsBoolean() time_mismatch?: boolean;
+  /** [P3] W5 face filter */
+  @IsOptional() @IsEnum(['MATCH', 'LOW_CONFIDENCE', 'MISMATCH', 'NOT_CHECKED']) face_result?: 'MATCH' | 'LOW_CONFIDENCE' | 'MISMATCH' | 'NOT_CHECKED';
 }
 
 export class ReviewPunchDto {

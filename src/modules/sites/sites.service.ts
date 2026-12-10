@@ -40,9 +40,10 @@ export class SitesService {
 
   // ----------------------------------------------------------------- reads ---
 
-  async list(q: ListSitesQuery) {
+  async list(q: ListSitesQuery, actor: AuthUser) {
     const where: Prisma.SiteWhereInput = {
       deletedAt: null,
+      companyId: actor.companyId,
       ...(q.status && { status: q.status }),
       ...(q.search && { OR: [{ name: { contains: q.search, mode: 'insensitive' } }, { code: { contains: q.search, mode: 'insensitive' } }] }),
     };
@@ -59,9 +60,9 @@ export class SitesService {
     return pageOf(rows.map((r) => this.toDto(r, geo.get(r.id)!, r._count.userSites)), total, q);
   }
 
-  async get(id: string) {
+  async get(id: string, actor: AuthUser) {
     const site = await this.prisma.site.findFirst({
-      where: { id, deletedAt: null },
+      where: { id, deletedAt: null, companyId: actor.companyId },
       include: { _count: { select: { userSites: true } } },
     });
     if (!site) throw new AppException('NOT_FOUND', 'Site not found');
@@ -70,15 +71,15 @@ export class SitesService {
   }
 
   /** Full geofence DTOs for the given sites (used by /me/today and the attendance map). */
-  async byIds(ids: string[]) {
+  async byIds(ids: string[], companyId?: string) {
     if (!ids.length) return [];
-    const rows = await this.prisma.site.findMany({ where: { id: { in: ids }, deletedAt: null }, include: { _count: { select: { userSites: true } } } });
+    const rows = await this.prisma.site.findMany({ where: { id: { in: ids }, deletedAt: null, ...(companyId && { companyId }) }, include: { _count: { select: { userSites: true } } } });
     const geo = await this.geometry(rows.map((r) => r.id));
     return rows.map((r) => this.toDto(r, geo.get(r.id)!, r._count.userSites));
   }
 
-  async users(id: string) {
-    await this.get(id);
+  async users(id: string, actor: AuthUser) {
+    await this.get(id, actor);
     const rows = await this.prisma.userSite.findMany({
       where: { siteId: id, user: { deletedAt: null } },
       include: { user: { select: { id: true, employeeCode: true, fullName: true, phone: true, status: true, role: true } } },
@@ -91,8 +92,8 @@ export class SitesService {
   }
 
   /** W12 "Test point": would a punch at this spot be inside? */
-  async testPoint(id: string, q: TestPointQuery) {
-    await this.get(id);
+  async testPoint(id: string, q: TestPointQuery, actor: AuthUser) {
+    await this.get(id, actor);
     const [m] = await this.geofence.evaluate([id], q.lat, q.lng, q.accuracy_m ?? 0);
     if (!m) return { inside: false, distance_m: null, note: 'Site is not active' };
     return { inside: m.inside, inside_with_accuracy: m.insideWithAccuracy, distance_from_center_m: round(m.distanceToCenterM), distance_outside_m: round(m.distanceOutsideM) };
@@ -108,7 +109,7 @@ export class SitesService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const id = await this.insert(tx, dto, radius);
+        const id = await this.insert(tx, dto, radius, actor.companyId);
         const after = await this.reload(tx, id);
         await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: 'CREATE', entityType: 'site', entityId: id, after, meta }, tx);
         return after;
@@ -119,7 +120,7 @@ export class SitesService {
   }
 
   async update(id: string, dto: UpdateSiteDto, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.get(id);
+    const before = await this.get(id, actor);
     this.assertCommon(dto);
 
     const type = dto.geofence_type ?? before.geofence_type;
@@ -157,7 +158,7 @@ export class SitesService {
 
   /** DELETE /sites/:id: soft delete, blocked while users are assigned (BRD 7.5). */
   async remove(id: string, actor: AuthUser, meta: RequestMeta) {
-    const before = await this.get(id);
+    const before = await this.get(id, actor);
     if (before.assigned_users > 0) {
       throw new AppException('CONFLICT', `${before.assigned_users} user(s) are still assigned to this site`, { assigned_users: before.assigned_users });
     }
@@ -186,12 +187,12 @@ export class SitesService {
     if (!r?.valid) throw new AppException('VALIDATION_ERROR', `Polygon is not valid: ${r?.reason ?? 'unknown'}`, { fields: ['polygon'] });
   }
 
-  private async insert(tx: Prisma.TransactionClient, dto: CreateSiteDto, radius: number | null): Promise<string> {
+  private async insert(tx: Prisma.TransactionClient, dto: CreateSiteDto, radius: number | null, companyId: string): Promise<string> {
     const polygon = dto.geofence_type === 'POLYGON' ? wktPolygon(dto.polygon!) : null;
     const [row] = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
-      INSERT INTO sites (code, name, address, geofence_type, center, radius_m, boundary, max_accuracy_m, allowed_from, allowed_to, timezone, status, updated_at)
+      INSERT INTO sites (company_id, code, name, address, geofence_type, center, radius_m, boundary, max_accuracy_m, allowed_from, allowed_to, timezone, status, updated_at)
       VALUES (
-        ${dto.code}, ${dto.name.trim()}, ${dto.address ?? null}, ${dto.geofence_type}::geofence_type,
+        ${companyId}::uuid, ${dto.code}, ${dto.name.trim()}, ${dto.address ?? null}, ${dto.geofence_type}::geofence_type,
         ${polygon === null
           ? Prisma.sql`ST_SetSRID(ST_MakePoint(${dto.center!.lng}::float8, ${dto.center!.lat}::float8), 4326)::geography`
           : Prisma.sql`ST_Centroid(ST_GeomFromText(${polygon}, 4326))::geography`},
