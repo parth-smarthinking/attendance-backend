@@ -24,6 +24,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
 import { DevicesModule } from './modules/devices/devices.module';
+import { DevOtpModule } from './modules/dev-otp/dev-otp.controller';
 import { FilesModule } from './modules/files/files.module';
 import { HealthModule } from './modules/health/health.module';
 import { HolidaysModule } from './modules/holidays/holidays.module';
@@ -81,6 +82,7 @@ import { UsersModule } from './modules/users/users.module';
     PrismaModule,
     RedisModule,
     SmsModule,
+    DevOtpModule,
     StorageModule,
     QueueModule,
     PushModule,
