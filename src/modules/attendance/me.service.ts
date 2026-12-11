@@ -115,7 +115,12 @@ export class MeService {
       check_in_at: day.checkInAt, check_out_at: day.checkOutAt, check_in_site: day.checkInSite, check_out_site: day.checkOutSite,
       worked_minutes: day.workedMinutes, break_minutes: day.breakMinutes, late_minutes: day.lateMinutes, early_exit_minutes: day.earlyExitMinutes,
       is_auto_checkout: day.isAutoCheckout, is_manually_edited: day.isManuallyEdited, worked_on_off_day: day.workedOnOffDay, remarks: day.remarks,
-      punches: day.punches.map((p) => ({ id: p.id, punch_type: p.punchType, source: p.source, is_offline: p.isOffline, synced_at: p.syncedAt, server_time: p.serverTime, site: p.site, selfie_key: p.selfieDeletedAt ? null : p.selfieKey })),
+      // counted: false marks a check-in / check-out that a later correction or HR edit replaced
+      punches: day.punches.map((p) => ({
+        id: p.id, punch_type: p.punchType, source: p.source, is_offline: p.isOffline, synced_at: p.syncedAt, server_time: p.serverTime, site: p.site,
+        selfie_key: p.selfieDeletedAt ? null : p.selfieKey,
+        counted: (p.punchType !== 'CHECK_IN' && p.punchType !== 'CHECK_OUT') || p.id === day.checkInPunchId || p.id === day.checkOutPunchId,
+      })),
     };
   }
 
