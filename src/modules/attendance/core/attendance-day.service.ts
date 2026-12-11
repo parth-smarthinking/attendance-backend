@@ -57,6 +57,17 @@ export class AttendanceDayService {
     return h;
   }
 
+  /** Holidays that apply to this employee (company-wide or one of their sites) between two dates, inclusive. */
+  async holidaysBetween(db: Pick<Tx, 'holiday' | 'userSite'>, userId: string, from: string, to: string) {
+    const sites = await db.userSite.findMany({ where: { userId }, select: { siteId: true } });
+    const rows = await db.holiday.findMany({
+      where: { holidayDate: { gte: dateOnly(from), lte: dateOnly(to) }, company: { users: { some: { id: userId } } }, OR: [{ siteId: null }, { siteId: { in: sites.map((s) => s.siteId) } }] },
+      orderBy: { holidayDate: 'asc' },
+      select: { holidayDate: true, name: true, isOptional: true },
+    });
+    return rows.map((h) => ({ date: ymd(h.holidayDate), name: h.name, is_optional: h.isOptional }));
+  }
+
   /**
    * Recomputes status + counters from the day's punches (STS-02). Manually
    * edited days are left alone unless `force` (the edit itself calls compute).

@@ -14,6 +14,11 @@ export class DateParam {
   @IsISO8601({ strict: true }) @Matches(YMD, { message: 'date must be YYYY-MM-DD' }) date!: string;
 }
 
+export class HolidayRangeQuery {
+  @IsISO8601({ strict: true }) @Matches(YMD, { message: 'from must be YYYY-MM-DD' }) from!: string;
+  @IsISO8601({ strict: true }) @Matches(YMD, { message: 'to must be YYYY-MM-DD' }) to!: string;
+}
+
 export class PushTokenDto {
   /** an Expo push token, or a native Firebase (FCM) registration token when PUSH_PROVIDER=fcm */
   @IsString() @Length(10, 255) @Matches(/^(Expo(nent)?PushToken\[.+\]|[A-Za-z0-9_:-]{20,255})$/, { message: 'push_token must be an Expo push token or a Firebase registration token' }) push_token!: string;

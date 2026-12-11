@@ -12,7 +12,7 @@ import type { AuthUser } from '../../common/types/auth-user';
 import type { RequestMeta } from '../../common/utils/request';
 import { AttendanceAdminService } from './attendance-admin.service';
 import {
-  DateParam, EditAttendanceDto, ListAttendanceQuery, ListBlockedQuery, ListPunchesQuery, MonthQuery, PushTokenDto, ReviewPunchDto,
+  DateParam, EditAttendanceDto, HolidayRangeQuery, ListAttendanceQuery, ListBlockedQuery, ListPunchesQuery, MonthQuery, PushTokenDto, ReviewPunchDto,
 } from './dto/attendance.dto';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
@@ -97,6 +97,9 @@ export class AttendanceController {
 
   @Get('me/attendance')
   async month(@Query() q: MonthQuery, @CurrentUser() u: AuthUser) { return { data: await this.me.month(u, q.month) }; }
+
+  @Get('me/holidays')
+  async holidays(@Query() q: HolidayRangeQuery, @CurrentUser() u: AuthUser) { return { data: await this.me.holidays(u, q.from, q.to) }; }
 
   @Get('me/attendance/:date')
   async day(@Param() p: DateParam, @CurrentUser() u: AuthUser) { return { data: await this.me.day(u, p.date) }; }
