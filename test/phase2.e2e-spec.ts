@@ -66,6 +66,9 @@ describe('Phase 2 workflows', () => {
     const body = { leave_type_id: leaveType.id, from_date: start, to_date: to, reason: 'Planned leave' };
     const row = (await req('worker', 'post', '/me/leave-requests').send(body).expect(201)).body.data;
     expect(row.days).toBe(2);
+    // a second request for the same days is refused while the first is still pending
+    const dup = await req('worker', 'post', '/me/leave-requests').send({ ...body, from_date: to, reason: 'Overlap' }).expect(409);
+    expect(dup.body.error.message).toMatch(/waiting for approval/);
     expect((await req('manager', 'get', '/leave-balances').expect(200)).body.data).toEqual(expect.arrayContaining([expect.objectContaining({ balance: 12 })]));
     await req('stranger', 'post', `/leave-requests/${row.id}/approve`).send({}).expect(404);
     await req('manager', 'post', `/leave-requests/${row.id}/approve`).send({ remark: 'Approved' }).expect(200);

@@ -629,6 +629,19 @@ describe('Phase 1 (e2e)', () => {
       expect(tpl.headers['content-type']).toMatch(/text\/csv/);
       expect(tpl.text.split('\n')[0]).toBe('employee_code,full_name,phone,email,role,department_code,manager_employee_code,designation,date_of_joining,site_codes,shift_name');
     });
+
+    it('CSV import preview lists every problem in a row and marks rows that update an existing employee', async () => {
+      const csv = [
+        'employee_code,full_name,phone,email,role,department_code,manager_employee_code,designation,date_of_joining,site_codes,shift_name',
+        'C101,,,,EMPLOYEE,ZZZ,NOBODY,,05-01-2026,NOWHERE,Nope',
+        'E2,,,,EMPLOYEE,ZZZ,,,,,',
+      ].join('\n');
+      const res = await http().post(api('/users/import/validate')).set(bearer(admin)).attach('file', Buffer.from(csv), 'users.csv').expect(200);
+      const fields = (row: number) => res.body.data.errors.filter((e: any) => e.row === row).map((e: any) => e.field).sort();
+      expect(fields(2)).toEqual(['date_of_joining', 'department_code', 'full_name', 'manager_employee_code', 'phone', 'shift_name', 'site_codes']);
+      expect(fields(3)).toEqual(['department_code']);
+      expect(res.body.data.results.map((r: any) => [r.result, r.existing])).toEqual([['Error', false], ['Error', true]]);
+    });
   });
 
   // -------------------------------------------------------------------------- reports ---

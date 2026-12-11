@@ -23,13 +23,20 @@ export interface ImportRowResult {
   employee_code: string;
   result: 'Created' | 'Updated' | 'Error';
   message: string | null;
+  /** True when the employee code already exists, so the row updates that person (also on error rows). */
+  existing: boolean | null;
 }
 
+type RowProblem = { field: string; message: string };
+
+/** Every problem found in one row, so the file can be fixed in one pass. */
 class RowError extends Error {
-  constructor(public field: string, message: string) {
-    super(message);
+  constructor(public problems: RowProblem[], public existing: boolean | null = null) {
+    super(problems.map((p) => p.message).join('; '));
   }
 }
+
+const rowError = (field: string, message: string, existing: boolean | null = null) => new RowError([{ field, message }], existing);
 
 /** ADM-03 / W9: CSV bulk import. All-or-nothing per row: each row is its own transaction. */
 @Injectable()
@@ -89,24 +96,15 @@ export class UsersImportService {
           if (dryRun) await dryRun.$executeRaw`RELEASE SAVEPOINT csv_row`;
           if (outcome === 'Created') created++;
           else updated++;
-          results.push({ row, employee_code: code, result: outcome, message: null });
+          results.push({ row, employee_code: code, result: outcome, message: null, existing: outcome === 'Updated' });
         } catch (e) {
           if (dryRun) {
             await dryRun.$executeRaw`ROLLBACK TO SAVEPOINT csv_row`;
             await dryRun.$executeRaw`RELEASE SAVEPOINT csv_row`;
           }
-          const mapped = this.users.mapError(e);
-          let field = 'row';
-          let message = 'Unexpected error';
-          if (e instanceof RowError) ({ field, message } = e);
-          else if (mapped instanceof AppException) {
-            const details = mapped.details as { fields?: { field: string; message: string }[] | string[]; field?: string } | undefined;
-            const first = details?.fields?.[0];
-            field = typeof first === 'string' ? first : first?.field ?? details?.field ?? 'row';
-            message = typeof first === 'object' ? first.message : mapped.message;
-          }
-          errors.push({ row, field, message });
-          results.push({ row, employee_code: code, result: 'Error', message });
+          const problems = e instanceof RowError ? e.problems : this.problemsOf(e);
+          for (const p of problems) errors.push({ row, ...p });
+          results.push({ row, employee_code: code, result: 'Error', message: problems.map((p) => p.message).join('; '), existing: e instanceof RowError ? e.existing : null });
         }
       }
     };
@@ -133,57 +131,68 @@ export class UsersImportService {
     meta: RequestMeta,
     tx: Prisma.TransactionClient,
   ): Promise<'Created' | 'Updated'> {
-    if (!code) throw new RowError('employee_code', 'employee_code is required');
-    if (!/^[A-Za-z0-9_-]{1,30}$/.test(code)) throw new RowError('employee_code', 'employee_code must be 1-30 letters, digits, - or _');
+    if (!code) throw rowError('employee_code', 'employee_code is required');
+    if (!/^[A-Za-z0-9_-]{1,30}$/.test(code)) throw rowError('employee_code', 'employee_code must be 1-30 letters, digits, - or _');
     const existing = await tx.user.findFirst({ where: { employeeCode: code, deletedAt: null, companyId: actor.companyId }, include: { siteAssignments: true, shiftAssignments: true } });
-    if (!existing && !r.full_name) throw new RowError('full_name', 'full_name is required');
-    if (!existing && !r.phone) throw new RowError('phone', 'phone is required');
+    // Collect every problem in the row before giving up, so the preview can show them all at once.
+    const problems: RowProblem[] = [];
+    const bad = (field: string, message: string) => problems.push({ field, message });
+    if (!existing && !r.full_name) bad('full_name', 'full_name is required');
+    if (!existing && !r.phone) bad('phone', 'phone is required');
 
     const roleText = (r.role ?? '').trim().toUpperCase();
-    if (roleText && !ROLES.includes(roleText as UserRole)) throw new RowError('role', `role must be one of ${ROLES.join(', ')}`);
-    const role = (roleText || existing?.role || 'EMPLOYEE') as UserRole;
+    const roleValid = !roleText || ROLES.includes(roleText as UserRole);
+    if (!roleValid) bad('role', `role must be one of ${ROLES.join(', ')}`);
+    const role = (roleValid && roleText ? roleText : existing?.role ?? 'EMPLOYEE') as UserRole;
     this.users.assertCanManageRole(actor, role);
     if (existing) this.users.assertCanManageRole(actor, existing.role);
 
     const departmentCode = (r.department_code ?? '').trim().toUpperCase();
-    if (departmentCode && !lookups.deptByCode.has(departmentCode)) throw new RowError('department_code', `Unknown department "${departmentCode}"`);
+    if (departmentCode && !lookups.deptByCode.has(departmentCode)) bad('department_code', `Unknown department "${departmentCode}"`);
     let managerId: string | undefined;
     const managerCode = (r.manager_employee_code ?? '').trim().toUpperCase();
     if (managerCode) {
       const m = await tx.user.findFirst({ where: { employeeCode: managerCode, deletedAt: null, companyId: actor.companyId }, select: { id: true } });
-      if (!m) throw new RowError('manager_employee_code', `Unknown manager "${managerCode}"`);
-      managerId = m.id;
+      if (!m) bad('manager_employee_code', `Unknown manager "${managerCode}"`);
+      managerId = m?.id;
     }
     const joined = (r.date_of_joining ?? '').trim();
-    if (joined && !isCalendarDate(joined)) throw new RowError('date_of_joining', 'date_of_joining must be YYYY-MM-DD');
+    if (joined && !isCalendarDate(joined)) bad('date_of_joining', 'date_of_joining must be YYYY-MM-DD');
 
     const siteIds: string[] = [];
     for (const sc of (r.site_codes ?? '').split('|').map((s) => s.trim().toUpperCase()).filter(Boolean)) {
       const id = lookups.siteByCode.get(sc);
-      if (!id) throw new RowError('site_codes', `Unknown site "${sc}"`);
-      if (!siteIds.includes(id)) siteIds.push(id);
+      if (!id) bad('site_codes', `Unknown site "${sc}"`);
+      else if (!siteIds.includes(id)) siteIds.push(id);
     }
     const shiftName = (r.shift_name ?? '').trim();
     const shiftId = shiftName ? lookups.shiftByName.get(shiftName.toLowerCase()) : undefined;
-    if (shiftName && !shiftId) throw new RowError('shift_name', `Unknown shift "${shiftName}"`);
-    if (existing?.id === actor.id && existing.role !== role) throw new RowError('role', 'You cannot change your own role');
+    if (shiftName && !shiftId) bad('shift_name', `Unknown shift "${shiftName}"`);
+    if (existing?.id === actor.id && existing.role !== role) bad('role', 'You cannot change your own role');
     const tracked = role === 'EMPLOYEE' || role === 'MANAGER';
-    if (!existing && tracked && (!siteIds.length || !shiftId)) {
-      throw new RowError(siteIds.length ? 'shift_name' : 'site_codes', 'New employees need site_codes and shift_name');
+    if (!existing && tracked) {
+      if (!(r.site_codes ?? '').trim()) bad('site_codes', 'New employees need site_codes');
+      if (!shiftName) bad('shift_name', 'New employees need shift_name');
     }
 
-    const input = await this.users.normalise(
-      {
-        employee_code: code, full_name: r.full_name || undefined, phone: r.phone || undefined,
-        email: r.email ? r.email : existing ? existing.email : null,
-        department_id: departmentCode ? lookups.deptByCode.get(departmentCode) : undefined,
-        manager_id: managerId, designation: r.designation || undefined, date_of_joining: joined || undefined,
-      },
-      role,
-      actor.companyId,
-      existing?.id,
-      tx,
-    );
+    let input: Awaited<ReturnType<UsersService['normalise']>> | undefined;
+    try {
+      input = await this.users.normalise(
+        {
+          employee_code: code, full_name: r.full_name || undefined, phone: r.phone || undefined,
+          email: r.email ? r.email : existing ? existing.email : null,
+          department_id: departmentCode ? lookups.deptByCode.get(departmentCode) : undefined,
+          manager_id: managerId, designation: r.designation || undefined, date_of_joining: joined && isCalendarDate(joined) ? joined : undefined,
+        },
+        role,
+        actor.companyId,
+        existing?.id,
+        tx,
+      );
+    } catch (e) {
+      for (const p of this.problemsOf(e)) if (!problems.some((x) => x.field === p.field)) problems.push(p);
+    }
+    if (problems.length || !input) throw new RowError(problems.length ? problems : [{ field: 'row', message: 'Unexpected error' }], !!existing);
 
     let userId: string;
     if (existing) {
@@ -204,5 +213,14 @@ export class UsersImportService {
     const after = await tx.user.findUniqueOrThrow({ where: { id: userId }, include: { siteAssignments: true, shiftAssignments: true } });
     await this.audit.log({ actorId: actor.id, actorRole: actor.role, action: existing ? 'UPDATE' : 'CREATE', entityType: 'user', entityId: userId, before: existing, after, reason: 'CSV import', meta }, tx);
     return existing ? 'Updated' : 'Created';
+  }
+
+  /** Field problems from an AppException (or a database error mapped to one). */
+  private problemsOf(e: unknown): RowProblem[] {
+    const mapped = this.users.mapError(e);
+    if (!(mapped instanceof AppException)) return [{ field: 'row', message: 'Unexpected error' }];
+    const details = mapped.details as { fields?: ({ field: string; message: string } | string)[]; field?: string } | undefined;
+    const list = (details?.fields ?? []).map((f) => (typeof f === 'string' ? { field: f, message: mapped.message } : f));
+    return list.length ? list : [{ field: details?.field ?? 'row', message: mapped.message }];
   }
 }

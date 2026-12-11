@@ -57,7 +57,7 @@ export class AnalyticsService {
       (count(*) FILTER (WHERE ${ATTENDED}) + 0.5 * count(*) FILTER (WHERE d.status = 'HALF_DAY'))::float8 AS attended,
       count(*) FILTER (WHERE ${WORKING})::int AS working,
       count(*) FILTER (WHERE ${ATTENDED} OR d.status = 'HALF_DAY')::int AS present_days,
-      count(*) FILTER (WHERE d.is_late)::int AS late`;
+      count(*) FILTER (WHERE d.is_late AND (${ATTENDED} OR d.status = 'HALF_DAY'))::int AS late`;
     const blockedWindow = dayBounds(from, to, tz);
     const blockedWhere = Prisma.sql`b.server_time >= ${blockedWindow.gte} AND b.server_time < ${blockedWindow.lt}
       AND b.company_id = ${actor.companyId}::uuid
