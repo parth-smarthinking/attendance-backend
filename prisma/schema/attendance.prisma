@@ -108,6 +108,8 @@ model Punch {
   faceScore     Decimal?    @map("face_score") @db.Decimal(4, 3)
   livenessScore Decimal?    @map("liveness_score") @db.Decimal(4, 3)
   faceResult    FaceResult? @map("face_result")
+  /// what the selfie was compared with: PROFILE (enrolled face) or CHECK_IN (no enrolment: the day's check-in selfie)
+  faceReference String?     @map("face_reference") @db.VarChar(10)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

@@ -62,6 +62,7 @@ export class FaceService {
     result.faces.forEach((f, i) => {
       if (f.face_count === 0) throw new AppException('VALIDATION_ERROR', `No face was found in photo ${i + 1}`, { fields: ['photos'], photo: i + 1 });
       if (f.face_count > 1) throw new AppException('VALIDATION_ERROR', `Photo ${i + 1} has more than one face`, { fields: ['photos'], photo: i + 1 });
+      if (f.liveness_status === 'input_rejected') throw new AppException('VALIDATION_ERROR', `In photo ${i + 1} the face is too close to the edge. Step back so the whole face and some space around it fit in the photo`, { fields: ['photos'], photo: i + 1 });
       if (f.liveness < livenessMin) throw new AppException('LIVENESS_FAILED', `Photo ${i + 1} looks like a photo of a photo or a screen`, { photo: i + 1 });
     });
     const vectors = result.faces.map((f) => unit(f.embedding));

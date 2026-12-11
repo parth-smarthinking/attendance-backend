@@ -125,6 +125,17 @@ services:
     depends_on: [api, web]
     restart: unless-stopped
 
+  # FACE-02 face matching (InsightFace). Set FACE_SERVICE_URL=http://face:8001 in .env.
+  face:
+    build: ./face-service
+    image: attendance-face:latest
+    environment:
+      FACE_SERVICE_TOKEN: ${FACE_SERVICE_TOKEN:-}
+    volumes: [facemodels:/models]
+    expose: ["8001"]
+    profiles: ["prod"]
+    restart: unless-stopped
+
   # NFR-03 uptime monitoring
   uptime-kuma:
     image: louislam/uptime-kuma:1
@@ -138,3 +149,4 @@ volumes:
   redisdata:
   miniodata:
   kumadata:
+  facemodels:

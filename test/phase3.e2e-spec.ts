@@ -342,6 +342,8 @@ describe('Phase 3 automation and integrations', () => {
     let face: Server | undefined;
     let calls = 0;
     let mode: 'ok' | 'low' | 'mismatch' | 'spoof' | 'none' = 'ok';
+    let pair: 'same' | 'different' | null = null;
+    let lastImages = 0;
     let jpeg: Buffer;
     const phones: Record<string, { token: string; uid: string }> = {};
     const unit = (v: number[]) => { const n = Math.hypot(...v); return v.map((x) => x / n); };
@@ -363,6 +365,14 @@ describe('Phase 3 automation and integrations', () => {
       face = await listen((r, body, res) => {
         calls++;
         const images = (body.toString('latin1').match(/name="images"/g) ?? []).length;
+        lastImages = images;
+        // pair: two images = [check-in selfie, punch selfie]; the second one is the same person or someone else
+        if (pair && images === 2) {
+          const second = pair === 'same' ? blend(0.9) : other;
+          res.setHeader('Content-Type', 'application/json');
+          return res.end(JSON.stringify({ model_version: 'arcface-test', faces: [
+            { embedding: reference, liveness: 0.97, face_count: 1 }, { embedding: second, liveness: 0.97, face_count: 1 }] }));
+        }
         const one = () => mode === 'ok' ? { embedding: reference, liveness: 0.98, face_count: 1 }
           : mode === 'low' ? { embedding: blend(0.65), liveness: 0.98, face_count: 1 }
           : mode === 'mismatch' ? { embedding: other, liveness: 0.98, face_count: 1 }
@@ -414,7 +424,8 @@ describe('Phase 3 automation and integrations', () => {
       mode = 'ok';
       const checkOut = (await punch('worker', 'check-out').expect(201)).body.data;
       const match = await db.punch.findUniqueOrThrow({ where: { id: checkOut.punch_id } });
-      expect(match).toMatchObject({ faceResult: 'MATCH', reviewStatus: 'NONE' });
+      expect(match).toMatchObject({ faceResult: 'MATCH', reviewStatus: 'NONE', faceReference: 'PROFILE' });
+      expect(low.faceReference).toBe('PROFILE');
       expect(Number(match.faceScore)).toBeGreaterThan(0.99);
 
       const list = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=LOW_CONFIDENCE`).expect(200)).body.data;
@@ -425,13 +436,34 @@ describe('Phase 3 automation and integrations', () => {
       expect(sorted.slice(0, 2).map((p: { id: string }) => p.id)).toEqual([checkIn.punch_id, checkOut.punch_id]);
     });
 
-    it('people without a face profile are not checked, and the service is not even asked', async () => {
+    it('people without a face profile: check-in needs one live face, check-out is compared with the check-in selfie', async () => {
+      mode = 'none';
+      expect((await punch('walker', 'check-in').expect(422)).body.error.message).toContain('No face');
+      mode = 'spoof';
+      expect((await punch('walker', 'check-in').expect(422)).body.error.code).toBe('LIVENESS_FAILED');
+      mode = 'ok';
       const before = calls;
       const res = (await punch('walker', 'check-in').expect(201)).body.data;
-      expect(calls).toBe(before);
-      expect(await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).toMatchObject({ faceResult: 'NOT_CHECKED', faceScore: null });
+      expect(calls).toBe(before + 1);
+      expect(lastImages).toBe(1);
+      expect(await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).toMatchObject({ faceResult: 'NOT_CHECKED', faceScore: null, faceReference: null });
       const notChecked = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=NOT_CHECKED`).expect(200)).body.data;
       expect(notChecked.map((p: { id: string }) => p.id)).toContain(res.punch_id);
+
+      pair = 'different';
+      const refused = (await punch('walker', 'check-out').expect(422)).body.error;
+      expect(lastImages).toBe(2);
+      expect(refused).toMatchObject({ code: 'FACE_MISMATCH', message: 'Your face does not match your check-in selfie', details: { face_reference: 'CHECK_IN' } });
+      expect(await db.blockedAttempt.count({ where: { userId: (await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).userId, reason: 'FACE_MISMATCH' } })).toBe(2);
+
+      pair = 'same';
+      const out = (await punch('walker', 'check-out').expect(201)).body.data;
+      const row = await db.punch.findUniqueOrThrow({ where: { id: out.punch_id } });
+      expect(row).toMatchObject({ faceResult: 'MATCH', faceReference: 'CHECK_IN', reviewStatus: 'NONE' });
+      expect(Number(row.faceScore)).toBeCloseTo(0.9, 2);
+      const listed = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=MATCH`).expect(200)).body.data;
+      expect(listed.find((p: { id: string }) => p.id === out.punch_id)).toMatchObject({ face_reference: 'CHECK_IN' });
+      pair = null;
     });
 
     it('a face service outage never stops attendance', async () => {

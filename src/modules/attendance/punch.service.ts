@@ -72,7 +72,7 @@ export class PunchService {
     const tz = await this.days.timezone(); // warm the settings cache before reserving a database connection
     let uploadedKey: string | undefined;
     // FACE-02: ask the face service before taking the user lock; the result is applied after the selfie check (step 11).
-    const face = file && file.size > 0 && file.size <= MAX_SELFIE_BYTES && sniffImage(file.buffer) ? await this.face.verify(actor.id, file.buffer) : null;
+    const face = file && file.size > 0 && file.size <= MAX_SELFIE_BYTES && sniffImage(file.buffer) ? await this.face.verify(actor.id, file.buffer, type, at) : null;
 
     type Outcome = { data: PunchResult } | { error: { code: BlockReason; message: string; details?: Record<string, unknown> } };
     const outcome = await this.prisma.$transaction(async (tx): Promise<Outcome> => {
@@ -297,7 +297,7 @@ export class PunchService {
 
   /** FACE-03/04: a mismatch or a failed liveness check blocks the punch. */
   private checkFace(face: FaceCheck | null) {
-    if (face?.block) throw new Block(face.block.reason, face.block.message, { face_score: face.score, liveness_score: face.liveness });
+    if (face?.block) throw new Block(face.block.reason, face.block.message, { face_score: face.score, liveness_score: face.liveness, face_reference: face.reference });
   }
 
   private async save(tx: Prisma.TransactionClient, a: {
@@ -314,14 +314,14 @@ export class PunchService {
       INSERT INTO punches (id, user_id, attendance_day_id, punch_type, source, server_time, device_time, location_time, location,
                            latitude, longitude, accuracy_m, altitude_m, provider, site_id, distance_from_site_m, device_id, is_mocked,
                            selfie_key, time_mismatch, idempotency_key, created_by, ip_address, app_version, is_offline, synced_at,
-                           face_score, liveness_score, face_result, review_status, review_remark, updated_at)
+                           face_score, liveness_score, face_result, face_reference, review_status, review_remark, updated_at)
       VALUES (${punchId}::uuid, ${actor.id}::uuid, ${day.id}::uuid, ${type}::punch_type, ${offline ? 'OFFLINE_SYNC' : 'MOBILE'}::punch_source, ${at}, ${new Date(dto.device_time)}, ${new Date(dto.location_time)},
               ST_SetSRID(ST_MakePoint(${dto.longitude}::float8, ${dto.latitude}::float8), 4326)::geography,
               ${round6(dto.latitude)}::numeric, ${round6(dto.longitude)}::numeric, ${dto.accuracy_m}::numeric, ${dto.altitude_m ?? null}::numeric,
               ${dto.provider ?? null}, ${site.id}::uuid, ${round2(site.distanceToCenterM)}::numeric, ${device.id}::uuid, false,
               ${selfieKey}, ${timeMismatch}, ${dto.idempotency_key}::uuid, ${actor.id}::uuid, ${meta.ip}::inet, ${meta.appVersion}, ${offline}, ${offline ? receivedAt : null},
-              ${face?.score ?? null}::numeric, ${face?.liveness ?? null}::numeric, ${face?.result ?? 'NOT_CHECKED'}::face_result,
-              ${suspicious ? 'SUSPICIOUS' : 'NONE'}::punch_review, ${suspicious ? `Face match ${face!.score} is below the review level` : null}, now())`);
+              ${face?.score ?? null}::numeric, ${face?.liveness ?? null}::numeric, ${face?.result ?? 'NOT_CHECKED'}::face_result, ${face?.reference ?? null},
+              ${suspicious ? 'SUSPICIOUS' : 'NONE'}::punch_review, ${suspicious ? `Face match ${face!.score}${face!.reference === 'CHECK_IN' ? ' with the check-in selfie' : ''} is below the review level` : null}, now())`);
 
     await tx.attendanceDay.update({
       where: { id: day.id },
