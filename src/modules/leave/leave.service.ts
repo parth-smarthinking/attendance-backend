@@ -158,7 +158,7 @@ export class LeaveService {
         const units = dto.is_half_day ? .5 : 1;
         const count = dates.length * units;
         if (!count) invalid('There are no working days in the requested range');
-        await this.assertNoOverlap(tx, actor.id, dto.from_date, dto.to_date);
+        await this.assertNoOverlap(tx, actor.id, dto.from_date, dto.to_date, undefined, true);
         if (type.requiresAttachmentAfterDays !== null && count > type.requiresAttachmentAfterDays && !file?.size) invalid('This request needs an attachment');
         if (file) attachment = await this.saveAttachment(id, file);
         const row = await tx.leaveRequest.create({ data: {
@@ -247,11 +247,13 @@ export class LeaveService {
     return dates;
   }
 
-  private async assertNoOverlap(tx: Tx, userId: string, from: string, to: string, exclude?: string) {
-    const conflictLeave = await tx.leaveRequest.count({ where: {
-      userId, status: 'APPROVED', ...(exclude && { id: { not: exclude } }), fromDate: { lte: dateOnly(to) }, toDate: { gte: dateOnly(from) },
-    } });
-    if (conflictLeave) conflict('Leave overlaps an approved request');
+  /** On apply, a pending request for the same days also blocks (it could never be approved alongside). */
+  private async assertNoOverlap(tx: Tx, userId: string, from: string, to: string, exclude?: string, includePending = false) {
+    const overlapping = await tx.leaveRequest.findFirst({ where: {
+      userId, status: { in: includePending ? ['APPROVED', 'PENDING'] : ['APPROVED'] }, ...(exclude && { id: { not: exclude } }),
+      fromDate: { lte: dateOnly(to) }, toDate: { gte: dateOnly(from) },
+    }, select: { status: true } });
+    if (overlapping) conflict(overlapping.status === 'PENDING' ? 'Leave overlaps a request that is still waiting for approval' : 'Leave overlaps an approved request');
     const hasPunch = await tx.attendanceDay.count({ where: {
       userId, attendanceDate: { gte: dateOnly(from), lte: dateOnly(to) }, OR: [{ checkInAt: { not: null } }, { punches: { some: {} } }],
     } });
