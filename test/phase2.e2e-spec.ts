@@ -63,7 +63,12 @@ describe('Phase 2 workflows', () => {
     const leaveType = (await req('admin', 'post', '/leave-types').send({ code: 'CL', name: 'Casual leave', yearly_quota: 12 }).expect(201)).body.data;
     const to = addDays(start, 2);
     await db.holiday.create({ data: { name: 'Test holiday', holidayDate: dateOnly(addDays(start, 1)) } });
-    const body = { leave_type_id: leaveType.id, from_date: start, to_date: to, reason: 'Planned leave' };
+    // the app reads the same holidays to grey them out and count leave days before sending
+    expect((await req('worker', 'get', `/me/holidays?from=${start}&to=${to}`).expect(200)).body.data)
+      .toEqual([{ date: addDays(start, 1), name: 'Test holiday', is_optional: false }]);
+    await req('worker', 'get', `/me/holidays?from=${to}&to=${start}`).expect(400);
+    await req('worker', 'get', `/me/holidays?from=${start}&to=${addDays(start, 400)}`).expect(400);
+    const body ={ leave_type_id: leaveType.id, from_date: start, to_date: to, reason: 'Planned leave' };
     const row = (await req('worker', 'post', '/me/leave-requests').send(body).expect(201)).body.data;
     expect(row.days).toBe(2);
     // a second request for the same days is refused while the first is still pending

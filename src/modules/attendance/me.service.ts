@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/errors/app.exception';
 import type { AuthUser } from '../../common/types/auth-user';
-import { dateOnly, monthRange, ymd } from '../../common/utils/time';
+import { addDays, dateOnly, monthRange, ymd } from '../../common/utils/time';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { isWeekOff, ShiftResolver } from '../shifts/shift-resolver.service';
@@ -101,6 +101,13 @@ export class MeService {
       })),
       summary,
     };
+  }
+
+  /** GET /me/holidays: lets the app grey out holidays and count leave days the way the server does. */
+  async holidays(actor: AuthUser, from: string, to: string) {
+    if (to < from) throw new AppException('VALIDATION_ERROR', 'to must be on or after from');
+    if (addDays(from, 366) < to) throw new AppException('VALIDATION_ERROR', 'Ask for at most one year of holidays');
+    return this.days.holidaysBetween(this.prisma, actor.id, from, to);
   }
 
   /** GET /me/attendance/:date (HIS-02). */
