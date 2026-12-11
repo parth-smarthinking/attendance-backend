@@ -5,7 +5,11 @@ import type { Env } from '../../config/env.validation';
 
 export const EMBEDDING_SIZE = 512;
 
-export interface FaceSample { embedding: number[]; liveness: number; face_count: number }
+export interface FaceSample {
+  embedding: number[]; liveness: number; face_count: number;
+  /** 'input_rejected' = the face is too close to the edge of the photo for the liveness check */
+  liveness_status?: string;
+}
 export interface EmbedResult { model_version: string; faces: FaceSample[] }
 
 const TIMEOUT_MS = 20_000;
@@ -15,7 +19,8 @@ const TIMEOUT_MS = 20_000;
  *
  *   POST {FACE_SERVICE_URL}/v1/embed   multipart, one or more `images` (JPEG/PNG)
  *   Authorization: Bearer {FACE_SERVICE_TOKEN}   (when set)
- *   200 { "model_version": "arcface-r100", "faces": [ { "embedding": [512 floats], "liveness": 0..1, "face_count": n } ] }
+ *   200 { "model_version": "buffalo_l+live", "faces": [ { "embedding": [512 floats], "liveness": 0..1, "liveness_status": "ok", "face_count": n } ] }
+ *   The service is in face-service/ (Python, InsightFace).
  *
  * One `faces` entry per image, in order. `face_count` is how many faces were found in that image.
  */

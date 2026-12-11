@@ -1,6 +1,6 @@
 # face module  [P3]
 
-**Status:** enrolment built (FACE-01, FACE-05). Checking the selfie at each punch (FACE-02..04) is not built yet.
+**Status:** built: enrolment (FACE-01, FACE-05) and the selfie check at each punch (FACE-02..04). The face service is in `face-service/`.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -20,23 +20,33 @@ Set `FACE_SERVICE_URL` (and optionally `FACE_SERVICE_TOKEN`). Without it, enrolm
 ```
 POST {FACE_SERVICE_URL}/v1/embed           multipart, one or more "images"
 Authorization: Bearer {FACE_SERVICE_TOKEN}
-200 { "model_version": "arcface-r100",
-      "faces": [ { "embedding": [512 floats], "liveness": 0.97, "face_count": 1 }, ... ] }   one entry per image
+200 { "model_version": "buffalo_l+live",
+      "faces": [ { "embedding": [512 floats], "liveness": 0.97, "liveness_status": "ok", "face_count": 1 }, ... ] }   one entry per image
 ```
 
-- **BRD requirements:** FACE-01, FACE-05 (FACE-02..04 pending)
+- **BRD requirements:** FACE-01..05
 - **Tables:** face_profiles (punches.face_score / liveness_score / face_result for FACE-02)
 
 ## Punch-time check (FACE-02..04)
 
-`FaceVerifierService.verify()` runs before the punch transaction for people with an ACTIVE profile (5 s timeout):
+`FaceVerifierService.verify()` runs before the punch transaction (5 s timeout). What the selfie is compared with:
+
+| Person | Check-in | Check-out / break |
+|---|---|---|
+| ACTIVE face profile | enrolled face (`face_reference=PROFILE`) | enrolled face (`PROFILE`) |
+| no profile | only checked for exactly one live face, saved `NOT_CHECKED` | that day's check-in selfie (`face_reference=CHECK_IN`) |
+
+So an employee who was never enrolled still cannot have someone else check out for them. If the check-in selfie is
+missing, deleted or has no usable face, the check-out is only checked for one live face and saved `NOT_CHECKED`.
+
+Outcomes:
 
 | Outcome | Punch |
 |---|---|
 | no face / more than one face / score < `face_match_threshold` | blocked `FACE_MISMATCH` (422, logged as a blocked attempt) |
-| liveness < `face_liveness_min` | blocked `LIVENESS_FAILED` |
+| liveness < `face_liveness_min`, or face too close to the edge for the liveness check | blocked `LIVENESS_FAILED` |
 | score < `face_suspicious_below` | accepted, `face_result=LOW_CONFIDENCE`, `review_status=SUSPICIOUS` |
 | otherwise | accepted, `MATCH` |
-| not enrolled, service not configured or down | accepted, `NOT_CHECKED` |
+| service not configured or down, or no usable reference | accepted, `NOT_CHECKED` |
 
-`GET /punches` returns `face_result`, `face_score`, `liveness_score`, filters on `face_result` and sorts on `face_score`.
+`GET /punches` returns `face_result`, `face_reference`, `face_score`, `liveness_score`, filters on `face_result` and sorts on `face_score`.

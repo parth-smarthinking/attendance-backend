@@ -111,7 +111,7 @@ export class AttendanceAdminService {
         time_mismatch: p.timeMismatch, site: p.site, distance_from_site_m: p.distanceFromSiteM && Number(p.distanceFromSiteM),
         accuracy_m: p.accuracyM && Number(p.accuracyM), latitude: p.latitude && Number(p.latitude), longitude: p.longitude && Number(p.longitude),
         device: p.device, review_status: p.reviewStatus, review_remark: p.reviewRemark, reviewed_at: p.reviewedAt,
-        face_result: p.faceResult, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
+        face_result: p.faceResult, face_reference: p.faceReference, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
         selfie_key: p.selfieDeletedAt ? null : p.selfieKey,
         selfie_url: p.selfieKey && !p.selfieDeletedAt ? await this.storage.signedGetUrl(p.selfieKey) : null, // SLF-04
       }))),
@@ -185,7 +185,7 @@ export class AttendanceAdminService {
       distance_from_site_m: p.distanceFromSiteM && Number(p.distanceFromSiteM), accuracy_m: p.accuracyM && Number(p.accuracyM),
       latitude: p.latitude && Number(p.latitude), longitude: p.longitude && Number(p.longitude), device: p.device,
       selfie_key: p.selfieDeletedAt ? null : p.selfieKey, review_status: p.reviewStatus, review_remark: p.reviewRemark,
-      face_result: p.faceResult, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
+      face_result: p.faceResult, face_reference: p.faceReference, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
     })), total, q);
   }
 
