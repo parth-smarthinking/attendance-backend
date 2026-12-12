@@ -6,7 +6,8 @@ import {
 import { PageQueryDto } from '../../../common/dto/pagination.dto';
 import { ToBoolean, YMD } from '../../../common/dto/query';
 
-const ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'EMPLOYEE'] as const;
+/** The Manager role is retired: Super Admin > Admin > Employee. */
+const ROLES = ['SUPER_ADMIN', 'ADMIN', 'EMPLOYEE'] as const;
 type Role = (typeof ROLES)[number];
 
 export class CreateUserDto {
@@ -16,7 +17,10 @@ export class CreateUserDto {
   @IsOptional() @IsEmail() @Length(1, 150) email?: string | null;
   @IsOptional() @IsEnum(ROLES) role?: Role;
   @IsOptional() @IsUUID() department_id?: string | null;
+  /** The admin this person works under. An Admin's new employees are always placed under that Admin. */
   @IsOptional() @IsUUID() manager_id?: string | null;
+  /** One of their admin's groups. */
+  @IsOptional() @IsUUID() group_id?: string | null;
   @IsOptional() @IsString() @Length(1, 80) designation?: string | null;
   @IsOptional() @IsISO8601({ strict: true }) @Matches(YMD, { message: 'date_of_joining must be YYYY-MM-DD' }) date_of_joining?: string | null;
   @IsOptional() @IsBoolean() is_attendance_tracked?: boolean;
@@ -39,7 +43,10 @@ export class UpdateUserDto {
   @IsOptional() @IsString() @Matches(/^[A-Za-z0-9_-]{1,30}$/) employee_code?: string;
   @IsOptional() @IsEnum(ROLES) role?: Role;
   @IsOptional() @IsUUID() department_id?: string | null;
+  /** The admin this person works under. An Admin's new employees are always placed under that Admin. */
   @IsOptional() @IsUUID() manager_id?: string | null;
+  /** One of their admin's groups. */
+  @IsOptional() @IsUUID() group_id?: string | null;
   @IsOptional() @IsString() @Length(1, 80) designation?: string | null;
   @IsOptional() @IsISO8601({ strict: true }) @Matches(YMD) date_of_joining?: string | null;
   @IsOptional() @IsBoolean() is_attendance_tracked?: boolean;
@@ -64,5 +71,6 @@ export class ListUsersQuery extends PageQueryDto {
   @IsOptional() @IsUUID() department_id?: string;
   @IsOptional() @IsUUID() site_id?: string;
   @IsOptional() @IsUUID() manager_id?: string;
+  @IsOptional() @IsUUID() group_id?: string;
   @IsOptional() @ToBoolean() @IsBoolean() is_attendance_tracked?: boolean;
 }

@@ -33,6 +33,7 @@ model Site {
   holidays        Holiday[]
   punches         Punch[]
   blockedAttempts BlockedAttempt[]
+  travelDestinations TravelDestination[]
   checkInDays     AttendanceDay[]         @relation("DayCheckInSite")
   checkOutDays    AttendanceDay[]         @relation("DayCheckOutSite")
   regularizations RegularizationRequest[]
@@ -171,6 +172,7 @@ model Company {
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   users         User[]
   departments   Department[]
+  userGroups    UserGroup[]
   sites         Site[]
   shifts        Shift[]
   holidays      Holiday[]

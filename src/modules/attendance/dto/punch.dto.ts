@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsBoolean, IsEnum, IsISO8601, IsLatitude, IsLongitude, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsISO8601, IsInt, IsLatitude, IsLongitude, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { ToBoolean } from '../../../common/dto/query';
 
 /** BRD 7.3 POST /attendance/check-in | check-out (multipart/form-data; the selfie is the `selfie` file). */
@@ -14,6 +14,8 @@ export class PunchDto {
   @ToBoolean() @IsBoolean() is_mocked!: boolean;
   @IsOptional() @IsString() @MaxLength(30) provider?: string;
   @ToBoolean() @IsBoolean() is_rooted!: boolean;
+  /** Phone battery (0-100). Shown to admins only. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(100) battery_pct?: number;
 }
 
 /** POST /attendance/client-events: failures the app detects before a GPS fix exists. */

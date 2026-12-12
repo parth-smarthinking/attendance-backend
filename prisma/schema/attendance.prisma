@@ -36,7 +36,11 @@ model AttendanceDay {
 
   // [P2] column additions (BRD 9.2)
   breakMinutes            Int     @default(0) @map("break_minutes")
+  /// Time checked out between two sessions of the day (check out, then check in again). Not worked.
+  awayMinutes             Int     @default(0) @map("away_minutes")
   leaveRequestId          String? @map("leave_request_id") @db.Uuid
+  /// An approved trip covering this day
+  travelRequestId         String? @map("travel_request_id") @db.Uuid
   approvedOvertimeMinutes Int     @default(0) @map("approved_overtime_minutes")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -49,6 +53,7 @@ model AttendanceDay {
   checkInSite   Site?         @relation("DayCheckInSite", fields: [checkInSiteId], references: [id], onDelete: SetNull)
   checkOutSite  Site?         @relation("DayCheckOutSite", fields: [checkOutSiteId], references: [id], onDelete: SetNull)
   leaveRequest  LeaveRequest? @relation(fields: [leaveRequestId], references: [id], onDelete: SetNull)
+  travelRequest TravelRequest? @relation(fields: [travelRequestId], references: [id], onDelete: SetNull)
 
   punches         Punch[]                 @relation("PunchDay")
   regularizations RegularizationRequest[]
@@ -110,6 +115,11 @@ model Punch {
   faceResult    FaceResult? @map("face_result")
   /// what the selfie was compared with: PROFILE (enrolled face) or CHECK_IN (no enrolment: the day's check-in selfie)
   faceReference String?     @map("face_reference") @db.VarChar(10)
+  /// Made at a place of an approved trip (site_id is then that place's site, or null for any other place)
+  travelDestinationId String? @map("travel_destination_id") @db.Uuid
+  /// Phone battery at the punch (0-100). Shown to admins only.
+  batteryPct          Int?    @map("battery_pct") @db.SmallInt
+  travelDestination TravelDestination? @relation(fields: [travelDestinationId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

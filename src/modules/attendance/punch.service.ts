@@ -15,12 +15,23 @@ import { SettingsService } from '../settings/settings.service';
 import { GeofenceService, type SiteMatch } from '../sites/geofence.service';
 import { ShiftResolver } from '../shifts/shift-resolver.service';
 import { sniffImage } from '../users/users.service';
+import { TravelService } from '../travel/travel.service';
 import { AttendanceDayService } from './core/attendance-day.service';
 import type { ClientEventDto, PunchDto } from './dto/punch.dto';
 
 const MAX_SELFIE_BYTES = 2 * 1024 * 1024; // SLF / 5.1 step 10
 const REPLAY_WINDOW_MS = 120_000;
 const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** A site, or a place of an approved trip. */
+type TravelMatch = SiteMatch & { travel?: { requestId: string; destinationId: string; otherPlace: boolean } };
+
+/** Great-circle distance in metres (the trip's other places are small circles, so this is precise enough). */
+export function metresBetween(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const rad = Math.PI / 180, dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6_371_008.8 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
 
 /** A validation step failed: becomes a blocked_attempts row and a 422 (BRD 5.1). */
 class Block extends Error {
@@ -64,6 +75,7 @@ export class PunchService {
     private readonly shifts: ShiftResolver,
     private readonly storage: StorageService,
     private readonly face: FaceVerifierService,
+    private readonly travel: TravelService,
   ) {}
 
   async punch(type: PunchType, actor: AuthUser, dto: PunchDto, file: Express.Multer.File | undefined, meta: RequestMeta, offline = false): Promise<PunchResult> {
@@ -117,6 +129,8 @@ export class PunchService {
         await this.storage.put(selfieKey, selfie, 'image/jpeg');
         uploadedKey = selfieKey;
         result = { data: await this.save(tx, { type, actor, dto, device: device!, site, dateYmd, selfieKey, punchId, meta, at, receivedAt: now, offline, face }) };
+        // First accepted check-in of someone with no registered face: this selfie's face becomes theirs.
+        if (face?.enrolFrom) await this.face.enrolFromSelfie(actor.id, face.enrolFrom.embedding, face.enrolFrom.modelVersion, tx);
       } catch (err) {
         if (!(err instanceof Block)) throw err;
         await this.recordBlocked(actor.id, type, dto, device, meta, err, tx);
@@ -190,7 +204,7 @@ export class PunchService {
 
   // ---- steps 6-7: accuracy + geofence ----------------------------------------------
 
-  private async checkLocation(tx: Prisma.TransactionClient, userId: string, dto: PunchDto, now: Date): Promise<SiteMatch> {
+  private async checkLocation(tx: Prisma.TransactionClient, userId: string, dto: PunchDto, now: Date): Promise<TravelMatch> {
     const globalLimit = await this.settings.get('max_accuracy_m');
     const assigned = await tx.userSite.findMany({ where: { userId, site: { status: 'ACTIVE', deletedAt: null } }, select: { siteId: true } });
     const matches = await this.geofence.evaluate(assigned.map((a) => a.siteId), dto.latitude, dto.longitude, dto.accuracy_m, tx);
@@ -204,6 +218,8 @@ export class PunchService {
     const strict = await this.settings.get('strict_accuracy_buffer');
     const valid = inside.filter((m) => dto.accuracy_m <= (m.maxAccuracyM ?? globalLimit) && (!strict || m.insideWithAccuracy));
     if (!valid.length) {
+      const trip = await this.travelPlace(tx, userId, dto, now, globalLimit);
+      if (trip) return trip;
       const nearest = matches[0];
       if (!nearest) throw new Block('OUTSIDE_GEOFENCE', 'No active site is assigned to you', { nearest_site: null, distance_m: null });
       const distance = round1(nearest.distanceOutsideM);
@@ -221,6 +237,34 @@ export class PunchService {
     if (site) return site;
     const nearest = valid[0];
     throw new Block('OUTSIDE_SHIFT_WINDOW', `${nearest.name} accepts punches only between ${nearest.allowedFrom} and ${nearest.allowedTo}`, { site_window: { from: nearest.allowedFrom, to: nearest.allowedTo } }, nearest.id, 0);
+  }
+
+  /**
+   * Travel: on a day an approved trip covers, the trip's places count too. A site on the trip uses its own fence; any
+   * other place counts within its radius (plus nothing for GPS accuracy, which must still meet the global limit).
+   */
+  private async travelPlace(tx: Prisma.TransactionClient, userId: string, dto: PunchDto, at: Date, globalLimit: number): Promise<TravelMatch | null> {
+    const trip = await this.travel.approvedOn(userId, await this.days.businessDate(at), tx);
+    if (!trip || dto.accuracy_m > globalLimit) return null;
+    const siteDestinations = trip.destinations.filter((d) => d.siteId);
+    const siteMatches = siteDestinations.length
+      ? await this.geofence.evaluate(siteDestinations.map((d) => d.siteId!), dto.latitude, dto.longitude, dto.accuracy_m, tx) : [];
+    for (const d of trip.destinations) {
+      const travel = { requestId: trip.id, destinationId: d.id, otherPlace: !d.siteId };
+      if (d.siteId) {
+        const m = siteMatches.find((x) => x.id === d.siteId && x.inside);
+        if (m) return { ...m, travel };
+        continue;
+      }
+      const distance = metresBetween(dto.latitude, dto.longitude, Number(d.latitude), Number(d.longitude));
+      if (distance <= d.radiusM) {
+        return {
+          id: d.id, code: 'TRAVEL', name: d.name, geofenceType: 'CIRCLE', maxAccuracyM: null, allowedFrom: null, allowedTo: null,
+          timezone: 'UTC', distanceToCenterM: distance, distanceOutsideM: 0, inside: true, insideWithAccuracy: true, travel,
+        };
+      }
+    }
+    return null;
   }
 
   private async checkWindowAndState(tx: Prisma.TransactionClient, type: PunchType, userId: string, now: Date, tz: string, offline: boolean): Promise<string> {
@@ -256,8 +300,11 @@ export class PunchService {
     if (active) {
       const day = await tx.attendanceDay.findUnique({ where: { userId_attendanceDate: { userId, attendanceDate: dateOnly(active.date) } }, include: { leaveRequest: { select: { isHalfDay: true, halfDayPart: true } } } });
       if (day) this.checkLeaveWindow(day, now);
-      if (open || day?.checkInAt) {
-        throw new Block('ALREADY_CHECKED_IN', day?.checkOutAt ? 'You have already checked in and out for this shift' : 'You are already checked in');
+      if (open) throw new Block('ALREADY_CHECKED_IN', 'You are already checked in');
+      // Checked out earlier today: checking in again starts another session of the same day. A day the system
+      // closed (auto check-out) or that was finalised stays closed.
+      if (day?.checkInAt && (!day.checkOutAt || day.isAutoCheckout || day.isFinalized)) {
+        throw new Block('ALREADY_CHECKED_IN', day.checkOutAt ? 'This shift was closed. You cannot check in again today' : 'You are already checked in');
       }
       return active.date;
     }
@@ -305,6 +352,8 @@ export class PunchService {
     dateYmd: string; selfieKey: string; punchId: string; meta: RequestMeta; at: Date; receivedAt: Date; offline: boolean; face: FaceCheck | null;
   }): Promise<PunchResult> {
     const { type, actor, dto, device, site, dateYmd, selfieKey, punchId, meta, at, receivedAt, offline, face } = a;
+    const travel = (site as TravelMatch).travel;
+    const siteId = travel?.otherPlace ? null : site.id; // another place of a trip is not a site
     // FACE-04: a weak match is accepted but flagged for review.
     const suspicious = face?.result === 'LOW_CONFIDENCE';
     const diffMin = await this.settings.get('phone_time_diff_flag_min');
@@ -314,20 +363,24 @@ export class PunchService {
       INSERT INTO punches (id, user_id, attendance_day_id, punch_type, source, server_time, device_time, location_time, location,
                            latitude, longitude, accuracy_m, altitude_m, provider, site_id, distance_from_site_m, device_id, is_mocked,
                            selfie_key, time_mismatch, idempotency_key, created_by, ip_address, app_version, is_offline, synced_at,
-                           face_score, liveness_score, face_result, face_reference, review_status, review_remark, updated_at)
+                           face_score, liveness_score, face_result, face_reference, review_status, review_remark, travel_destination_id, battery_pct, updated_at)
       VALUES (${punchId}::uuid, ${actor.id}::uuid, ${day.id}::uuid, ${type}::punch_type, ${offline ? 'OFFLINE_SYNC' : 'MOBILE'}::punch_source, ${at}, ${new Date(dto.device_time)}, ${new Date(dto.location_time)},
               ST_SetSRID(ST_MakePoint(${dto.longitude}::float8, ${dto.latitude}::float8), 4326)::geography,
               ${round6(dto.latitude)}::numeric, ${round6(dto.longitude)}::numeric, ${dto.accuracy_m}::numeric, ${dto.altitude_m ?? null}::numeric,
-              ${dto.provider ?? null}, ${site.id}::uuid, ${round2(site.distanceToCenterM)}::numeric, ${device.id}::uuid, false,
+              ${dto.provider ?? null}, ${siteId}::uuid, ${round2(site.distanceToCenterM)}::numeric, ${device.id}::uuid, false,
               ${selfieKey}, ${timeMismatch}, ${dto.idempotency_key}::uuid, ${actor.id}::uuid, ${meta.ip}::inet, ${meta.appVersion}, ${offline}, ${offline ? receivedAt : null},
               ${face?.score ?? null}::numeric, ${face?.liveness ?? null}::numeric, ${face?.result ?? 'NOT_CHECKED'}::face_result, ${face?.reference ?? null},
-              ${suspicious ? 'SUSPICIOUS' : 'NONE'}::punch_review, ${suspicious ? `Face match ${face!.score}${face!.reference === 'CHECK_IN' ? ' with the check-in selfie' : ''} is below the review level` : null}, now())`);
+              ${suspicious ? 'SUSPICIOUS' : 'NONE'}::punch_review, ${suspicious ? `Face match ${face!.score}${face!.reference === 'CHECK_IN' ? ' with the check-in selfie' : ''} is below the review level` : null},
+              ${travel?.destinationId ?? null}::uuid, ${dto.battery_pct ?? null}::smallint, now())`);
 
     await tx.attendanceDay.update({
       where: { id: day.id },
       data: type === 'CHECK_IN'
-        ? { checkInPunchId: punchId, checkInAt: at, checkInSiteId: site.id }
-        : type === 'CHECK_OUT' ? { checkOutPunchId: punchId, checkOutAt: at, checkOutSiteId: site.id, isAutoCheckout: false } : {},
+        ? day.checkInAt
+          // another session: the day keeps its first check-in and is open again until the next check-out
+          ? { checkOutPunchId: null, checkOutAt: null, checkOutSiteId: null, isAutoCheckout: false, ...(travel && !day.travelRequestId && { travelRequestId: travel.requestId }) }
+          : { checkInPunchId: punchId, checkInAt: at, checkInSiteId: siteId, ...(travel && { travelRequestId: travel.requestId }) }
+        : type === 'CHECK_OUT' ? { checkOutPunchId: punchId, checkOutAt: at, checkOutSiteId: siteId, isAutoCheckout: false } : {},
     });
     const result = await this.days.recompute(tx, day.id, { force: true });
 

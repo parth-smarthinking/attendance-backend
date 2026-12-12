@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { YMD } from '../../common/dto/query';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsInt, IsISO8601, IsLatitude, IsLongitude, IsNumber, IsOptional, IsUUID, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 class PingDto {
@@ -16,4 +17,8 @@ export class PingsDto {
 export class LiveMapQuery {
   @IsOptional() @IsUUID() site_id?: string;
   @IsOptional() @IsUUID() department_id?: string;
+}
+export class RouteQuery {
+  @IsUUID() user_id!: string;
+  @IsOptional() @Matches(YMD, { message: 'date must be YYYY-MM-DD' }) date?: string;
 }

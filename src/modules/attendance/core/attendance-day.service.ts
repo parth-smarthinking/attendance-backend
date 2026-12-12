@@ -84,9 +84,11 @@ export class AttendanceDayService {
     ]);
     const shift = resolved?.shift ?? day.shift;
     const breakMinutes = await this.breakMinutes(tx, day);
+    const awayMinutes = await this.awayMinutes(tx, day);
     const result = computeDayStatus({
       isHoliday: !!holiday,
-      breakMinutes,
+      // time checked out between sessions is not worked, like a break
+      breakMinutes: breakMinutes + awayMinutes,
       isWeekOff: resolved ? isWeekOff(resolved.weekOffDays, date) : false,
       checkInAt: day.checkInAt, checkOutAt: day.checkOutAt, isAutoCheckout: day.isAutoCheckout,
       closed: opts.closed ?? day.isFinalized,
@@ -94,7 +96,7 @@ export class AttendanceDayService {
       shiftStartAt: day.shiftStartAt, shiftEndAt: day.shiftEndAt,
     });
     const approvedOvertimeMinutes = await this.updateOvertime(tx, day, result.overtimeMinutes);
-    return tx.attendanceDay.update({ where: { id: dayId }, data: { ...dayData(result), breakMinutes, approvedOvertimeMinutes, ...(day.leaveRequest && { status: day.leaveRequest.isHalfDay ? 'HALF_DAY' : 'ON_LEAVE' }) } });
+    return tx.attendanceDay.update({ where: { id: dayId }, data: { ...dayData(result), breakMinutes, awayMinutes, approvedOvertimeMinutes, ...(day.leaveRequest && { status: day.leaveRequest.isHalfDay ? 'HALF_DAY' : 'ON_LEAVE' }) } });
   }
   private async updateOvertime(tx: Tx, day: AttendanceDay, minutes: number): Promise<number> {
     if (!day.checkOutAt) return 0;
@@ -116,6 +118,25 @@ export class AttendanceDayService {
       update: { overtimeMinutes: minutes, status: 'PENDING', approverId: null, approverRemark: null, decidedAt: null },
     });
     return 0;
+  }
+
+  /** Minutes between a check-out and the next check-in of the same day (several sessions a day). */
+  private async awayMinutes(tx: Tx, day: AttendanceDay): Promise<number> {
+    if (!day.checkInAt) return 0;
+    const punches = await tx.punch.findMany({
+      where: { attendanceDayId: day.id, punchType: { in: ['CHECK_IN', 'CHECK_OUT'] }, serverTime: { gte: day.checkInAt, ...(day.checkOutAt && { lte: day.checkOutAt }) } },
+      select: { punchType: true, serverTime: true },
+      orderBy: [{ serverTime: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    });
+    let out: Date | undefined, total = 0;
+    for (const punch of punches) {
+      if (punch.punchType === 'CHECK_OUT') out = punch.serverTime;
+      else if (out) {
+        total += Math.max(0, minutesBetween(out, punch.serverTime));
+        out = undefined;
+      }
+    }
+    return total;
   }
 
   private async breakMinutes(tx: Tx, day: AttendanceDay): Promise<number> {

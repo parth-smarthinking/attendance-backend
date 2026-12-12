@@ -23,6 +23,8 @@ import { AuditModule } from './modules/audit/audit.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
+import { GroupsModule } from './modules/groups/groups.module';
+import { TravelModule } from './modules/travel/travel.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { DevOtpModule } from './modules/dev-otp/dev-otp.controller';
 import { FilesModule } from './modules/files/files.module';
@@ -96,6 +98,8 @@ import { UsersModule } from './modules/users/users.module';
     AuthModule,
     HealthModule,
     DepartmentsModule,
+    GroupsModule,
+    TravelModule,
     ShiftsModule,
     HolidaysModule,
     SitesModule,

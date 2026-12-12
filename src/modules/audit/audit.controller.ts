@@ -4,7 +4,7 @@ import type { AuthUser } from '../../common/types/auth-user';
 import { Controller, Get, Query } from '@nestjs/common';
 import { exportList } from '../../common/utils/list-export';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Roles, ADMIN_ROLES } from '../../common/decorators/roles.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { pageOf, parseSort, skipTake } from '../../common/dto/pagination.dto';
 import { Prisma } from '../../generated/prisma/client';
 import { SettingsService } from '../settings/settings.service';
@@ -15,7 +15,8 @@ import { ListAuditLogsQuery } from './dto/audit.dto';
 /** AUD-02: read only. There is deliberately no create/update/delete route (and a DB trigger enforces it). */
 @ApiTags('system')
 @ApiBearerAuth()
-@Roles(...ADMIN_ROLES)
+/** Super Admin only: the log covers every admin's actions, not one team's. */
+@Roles('SUPER_ADMIN')
 @Controller('audit-logs')
 export class AuditController {
   constructor(private readonly prisma: PrismaService, private readonly settings: SettingsService, private readonly scope: AccessScopeService) {}

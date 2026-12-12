@@ -235,3 +235,51 @@ model LocationPingLiveWindow {
 
   @@map("location_ping_live_windows")
 }
+
+/// An employee asks their admin before travelling to one or more places. While an approved trip covers a day, the
+/// employee may also punch at its places.
+model TravelRequest {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// copied from the user by a trigger
+  companyId      String        @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  userId         String        @map("user_id") @db.Uuid
+  startDate      DateTime      @map("start_date") @db.Date
+  endDate        DateTime      @map("end_date") @db.Date
+  purpose        String        @db.VarChar(500)
+  status         RequestStatus @default(PENDING)
+  approverId     String?       @map("approver_id") @db.Uuid
+  approverRemark String?       @map("approver_remark") @db.VarChar(255)
+  decidedAt      DateTime?     @map("decided_at") @db.Timestamptz(6)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user           User                @relation("TravelRequester", fields: [userId], references: [id], onDelete: Restrict)
+  approver       User?               @relation("TravelApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  destinations   TravelDestination[]
+  attendanceDays AttendanceDay[]
+
+  @@index([userId, startDate], map: "travel_requests_user_dates_idx")
+  @@index([status], map: "travel_requests_status_idx")
+  @@index([companyId], map: "travel_requests_company_id_idx")
+  @@map("travel_requests")
+}
+
+/// One place of a trip: an existing site, or any other place picked on the map (with a radius).
+model TravelDestination {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  travelRequestId String   @map("travel_request_id") @db.Uuid
+  seq             Int      @db.SmallInt
+  siteId          String?  @map("site_id") @db.Uuid
+  name            String   @db.VarChar(120)
+  address         String?  @db.VarChar(255)
+  latitude        Decimal? @db.Decimal(9, 6)
+  longitude       Decimal? @db.Decimal(9, 6)
+  radiusM         Int      @default(500) @map("radius_m")
+
+  travelRequest TravelRequest @relation(fields: [travelRequestId], references: [id], onDelete: Cascade)
+  site          Site?         @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  punches       Punch[]
+
+  @@unique([travelRequestId, seq], map: "travel_destinations_seq_key")
+  @@map("travel_destinations")
+}

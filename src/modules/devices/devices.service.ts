@@ -5,6 +5,7 @@ import { pageOf, parseSort, skipTake } from '../../common/dto/pagination.dto';
 import type { AuthUser } from '../../common/types/auth-user';
 import type { RequestMeta } from '../../common/utils/request';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { AccessScopeService } from '../../common/access/access-scope.service';
 import { AuditService } from '../audit/audit.service';
 import type { ListDevicesQuery } from './dto/device.dto';
 
@@ -17,14 +18,14 @@ type Row = Prisma.DeviceGetPayload<{ include: typeof include }>;
 /** DEV-05, DEV-06 and W10: the device approvals queue. */
 @Injectable()
 export class DevicesService {
-  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly scope: AccessScopeService) {}
 
   async list(q: ListDevicesQuery, actor: AuthUser) {
     const where: Prisma.DeviceWhereInput = {
       ...(q.status && { status: q.status }),
       ...(q.platform && { platform: q.platform }),
       ...(q.user_id && { userId: q.user_id }),
-      user: { deletedAt: null, companyId: actor.companyId, ...(q.search && { OR: [{ fullName: { contains: q.search, mode: 'insensitive' } }, { employeeCode: { contains: q.search, mode: 'insensitive' } }] }) },
+      user: { AND: [this.scope.userWhere(actor)], ...(q.search && { OR: [{ fullName: { contains: q.search, mode: 'insensitive' } }, { employeeCode: { contains: q.search, mode: 'insensitive' } }] }) },
     };
     const [rows, total] = await Promise.all([
       this.prisma.device.findMany({
@@ -102,7 +103,7 @@ export class DevicesService {
   }
 
   private async require(id: string, actor: AuthUser): Promise<Row> {
-    const d = await this.prisma.device.findFirst({ where: { id, user: { deletedAt: null, companyId: actor.companyId } }, include });
+    const d = await this.prisma.device.findFirst({ where: { id, user: this.scope.userWhere(actor) }, include });
     if (!d) throw new AppException('NOT_FOUND', 'Device not found');
     return d;
   }

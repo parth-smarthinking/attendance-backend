@@ -7,6 +7,7 @@ import { WEB_ROLES_ALL } from '../../common/decorators/roles.decorator';
 import type { AccessTokenClaims } from '../../common/types/auth-user';
 import type { Env } from '../../config/env.validation';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { AccessScopeService } from '../../common/access/access-scope.service';
 import { TokenService } from '../auth/token.service';
 
 type LiveEvent = { event: 'punch.created' | 'alert.created' | 'ping.received'; id: string; user_id: string };
@@ -22,7 +23,8 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
 
   @WebSocketServer() private readonly namespace!: Namespace;
 
-  constructor(private readonly config: ConfigService<Env, true>, private readonly db: PrismaService, private readonly tokens: TokenService) {}
+  constructor(private readonly config: ConfigService<Env, true>, private readonly db: PrismaService, private readonly tokens: TokenService,
+    private readonly scope: AccessScopeService) {}
 
   afterInit(namespace: Namespace) {
     namespace.use((socket, next) => void this.authorize(socket).then(() => next(), () => next(new Error('Unauthorized'))));
@@ -100,10 +102,7 @@ export class LiveGateway implements OnGatewayInit, OnApplicationBootstrap, OnMod
     if (!employee) return;
     const recipients = await this.db.user.findMany({
       where: { id: { in: [...new Set(sockets.map(socket => (socket.data.session as Session).sub))] },
-        status: 'ACTIVE', deletedAt: null, companyId: employee.companyId, OR: [
-          { role: { in: ['SUPER_ADMIN', 'ADMIN'] } },
-          ...(employee.managerId ? [{ id: employee.managerId, role: 'MANAGER' as const }] : []),
-        ] },
+        ...this.scope.overseersWhere(employee) },
       select: { id: true, tokenVersion: true },
     });
     const versions = new Map(recipients.map(user => [user.id, user.tokenVersion]));

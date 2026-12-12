@@ -7,13 +7,15 @@ import { AlertDeliveryService } from '../modules/alerts/alert-delivery.service';
 import { AttendanceJobsService } from '../modules/attendance/core/attendance-jobs.service';
 import { ReportExportService } from '../modules/reports/report-export.service';
 import { WebhookDeliveryService } from '../modules/integrations/webhook-delivery.service';
+import { TrackingService } from '../modules/tracking/tracking.service';
 import { MaintenanceService } from './maintenance.service';
 
 /** BRD 7.9: attendance jobs (auto-checkout, daily-close, reminders). The bodies live in AttendanceJobsService. */
 @Processor(Queues.attendance)
 export class AttendanceProcessor extends WorkerHost {
   private readonly logger = new Logger('attendance-jobs');
-  constructor(private readonly jobs: AttendanceJobsService, private readonly push: PushService, private readonly alerts: AlertDeliveryService) { super(); }
+  constructor(private readonly jobs: AttendanceJobsService, private readonly push: PushService, private readonly alerts: AlertDeliveryService,
+    private readonly tracking: TrackingService) { super(); }
 
   async process(job: Job): Promise<unknown> {
     switch (job.name) {
@@ -23,6 +25,7 @@ export class AttendanceProcessor extends WorkerHost {
       case Jobs.pushReceipts: return this.push.checkReceipts(job.data as ExpoReceiptJob);
       case Jobs.shiftReminder: return this.jobs.shiftReminders();
       case Jobs.missedCheckoutReminder: return this.jobs.missedCheckoutReminders();
+      case Jobs.signalWatch: return this.tracking.watchSignals();
       case Jobs.teamAbsenceSummary: return this.jobs.teamAbsenceSummary();
       default: this.logger.warn(`Unknown job ${job.name}`); return null;
     }

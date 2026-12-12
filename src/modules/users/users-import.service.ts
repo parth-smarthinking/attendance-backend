@@ -1,3 +1,5 @@
+import type { UpdateUserDto } from './dto/user.dto';
+import { AccessScopeService } from '../../common/access/access-scope.service';
 import { Injectable } from '@nestjs/common';
 import { parse } from 'csv-parse/sync';
 import type { Prisma, UserRole } from '../../generated/prisma/client';
@@ -16,7 +18,7 @@ export const IMPORT_COLUMNS = [
 ] as const;
 const MAX_ROWS = 2000;
 const DRY_RUN_COMPLETE = new Error('Roll back validated CSV');
-const ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
+const ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'EMPLOYEE'];
 
 export interface ImportRowResult {
   row: number;
@@ -47,6 +49,7 @@ export class UsersImportService {
     private readonly audit: AuditService,
     private readonly settings: SettingsService,
     private readonly tokens: TokenService,
+    private readonly scope: AccessScopeService,
   ) {}
 
   template(): string {
@@ -149,12 +152,22 @@ export class UsersImportService {
 
     const departmentCode = (r.department_code ?? '').trim().toUpperCase();
     if (departmentCode && !lookups.deptByCode.has(departmentCode)) bad('department_code', `Unknown department "${departmentCode}"`);
-    let managerId: string | undefined;
+    // an Admin only touches their own people, and their new rows always work under them
+    if (existing && !(await tx.user.count({ where: { AND: [this.scope.userWhere(actor), { id: existing.id }] } }))) {
+      bad('employee_code', 'This employee code is already used by someone outside your team');
+    }
+    let requestedManager: string | undefined;
     const managerCode = (r.manager_employee_code ?? '').trim().toUpperCase();
     if (managerCode) {
       const m = await tx.user.findFirst({ where: { employeeCode: managerCode, deletedAt: null, companyId: actor.companyId }, select: { id: true } });
-      if (!m) bad('manager_employee_code', `Unknown manager "${managerCode}"`);
-      managerId = m?.id;
+      if (!m) bad('manager_employee_code', `Unknown admin "${managerCode}"`);
+      requestedManager = m?.id;
+    }
+    let managerId: string | null | undefined;
+    try {
+      managerId = this.users.placement(actor, role, requestedManager, existing ? existing.managerId : undefined);
+    } catch (e) {
+      for (const p of this.problemsOf(e)) problems.push({ ...p, field: 'manager_employee_code' });
     }
     const joined = (r.date_of_joining ?? '').trim();
     if (joined && !isCalendarDate(joined)) bad('date_of_joining', 'date_of_joining must be YYYY-MM-DD');
@@ -169,7 +182,7 @@ export class UsersImportService {
     const shiftId = shiftName ? lookups.shiftByName.get(shiftName.toLowerCase()) : undefined;
     if (shiftName && !shiftId) bad('shift_name', `Unknown shift "${shiftName}"`);
     if (existing?.id === actor.id && existing.role !== role) bad('role', 'You cannot change your own role');
-    const tracked = role === 'EMPLOYEE' || role === 'MANAGER';
+    const tracked = role === 'EMPLOYEE';
     if (!existing && tracked) {
       if (!(r.site_codes ?? '').trim()) bad('site_codes', 'New employees need site_codes');
       if (!shiftName) bad('shift_name', 'New employees need shift_name');
@@ -182,7 +195,7 @@ export class UsersImportService {
           employee_code: code, full_name: r.full_name || undefined, phone: r.phone || undefined,
           email: r.email ? r.email : existing ? existing.email : null,
           department_id: departmentCode ? lookups.deptByCode.get(departmentCode) : undefined,
-          manager_id: managerId, designation: r.designation || undefined, date_of_joining: joined && isCalendarDate(joined) ? joined : undefined,
+          manager_id: managerId ?? undefined, designation: r.designation || undefined, date_of_joining: joined && isCalendarDate(joined) ? joined : undefined,
         },
         role,
         actor.companyId,
@@ -192,15 +205,16 @@ export class UsersImportService {
     } catch (e) {
       for (const p of this.problemsOf(e)) if (!problems.some((x) => x.field === p.field)) problems.push(p);
     }
+    if (input && managerId !== undefined) Object.assign(input, { managerId });
     if (problems.length || !input) throw new RowError(problems.length ? problems : [{ field: 'row', message: 'Unexpected error' }], !!existing);
 
     let userId: string;
     if (existing) {
       userId = existing.id;
-      await this.users.updateCore(tx, userId, input, role, { role: roleText ? role : undefined }, existing);
+      await this.users.updateCore(tx, userId, input, role, { role: roleText ? (role as UpdateUserDto['role']) : undefined }, existing);
       if (role !== existing.role) await this.tokens.revokeAllForUser(userId, tx);
     } else {
-      const u = await this.users.createCore(tx, { ...input, role, isAttendanceTracked: tracked, mfaEnabled: false }, actor);
+      const u = await this.users.createCore(tx, { ...input, managerId: managerId ?? null, role, isAttendanceTracked: tracked, mfaEnabled: false } as never, actor);
       userId = u.id;
     }
     if (siteIds.length) await this.users.replaceSitesCore(tx, userId, siteIds, siteIds[0], actor.id);

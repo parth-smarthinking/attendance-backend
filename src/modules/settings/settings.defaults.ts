@@ -26,7 +26,7 @@ export const SETTING_DEFAULTS = {
   regularization_window_days: { value: 7, description: 'How many days back a regularization can be raised' },
   regularization_per_month: { value: 3, description: 'Max regularizations per employee per month' },
   overtime_min_threshold: { value: 30, description: 'Minutes beyond full day before overtime counts' },
-  ping_interval_min: { value: 15, description: 'Background location ping interval while checked in' },
+  ping_interval_min: { value: 3, description: 'Minutes between location readings while checked in (also recorded without network or with location off)' },
   outside_tolerance_min: { value: 10, description: 'Minutes outside site before LEFT_SITE alert' },
   offline_punch_max_age_h: { value: 12, description: 'Offline punches older than this at sync are rejected' },
   repeated_blocks_threshold: { value: 5, description: 'Blocked attempts in 1 hour that raise REPEATED_BLOCKS' },

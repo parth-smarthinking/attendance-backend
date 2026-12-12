@@ -11,7 +11,7 @@ export const PASSWORD_LOCK_S = 15 * 60;
 /** Not in BRD: lifetime of the "password ok, now enter OTP" challenge. */
 export const MFA_CHALLENGE_TTL_S = 5 * 60;
 
-export const WEB_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'] as const;
+export const WEB_ROLES = ['SUPER_ADMIN', 'ADMIN'] as const;
 
 export const RedisKeys = {
   otp: (phone: string) => `otp:${phone}`, // BRD 6.4: hash + attempts, TTL otp_expiry_s

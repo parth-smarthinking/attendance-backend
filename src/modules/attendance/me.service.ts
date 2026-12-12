@@ -6,7 +6,9 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { isWeekOff, ShiftResolver } from '../shifts/shift-resolver.service';
 import { SitesService } from '../sites/sites.service';
+import { TravelService } from '../travel/travel.service';
 import { UsersService } from '../users/users.service';
+import { sessionsOf } from './attendance-admin.service';
 import { AttendanceDayService } from './core/attendance-day.service';
 
 /** Mobile "me" endpoints (BRD 7.3): today, month calendar, day detail, push token, profile. */
@@ -19,6 +21,7 @@ export class MeService {
     private readonly shifts: ShiftResolver,
     private readonly sites: SitesService,
     private readonly users: UsersService,
+    private readonly travel: TravelService,
   ) {}
 
   /** GET /me/today (M6): everything the Home screen needs in one call. */
@@ -35,19 +38,27 @@ export class MeService {
     const date = usableOpen ? ymd(usableOpen.attendanceDate) : (window?.active?.date ?? today);
     const day = usableOpen ?? (await this.prisma.attendanceDay.findUnique({ where: { userId_attendanceDate: { userId: actor.id, attendanceDate: dateOnly(date) } } }));
 
-    const [resolved, holiday, assigned, device] = await Promise.all([
+    const [resolved, holiday, assigned, device, trip] = await Promise.all([
       window?.active?.resolved ?? this.shifts.forUserOnDate(actor.id, date),
       this.days.holidayFor(this.prisma, actor.id, date),
       this.prisma.userSite.findMany({ where: { userId: actor.id, site: { status: 'ACTIVE', deletedAt: null } }, select: { siteId: true, isPrimary: true } }),
       actor.deviceId ? this.prisma.device.findUnique({ where: { id: actor.deviceId }, select: { status: true } }) : null,
+      this.travel.approvedOn(actor.id, date),
     ]);
     const weekOff = resolved ? isWeekOff(resolved.weekOffDays, date) : false;
     const state = day?.status === 'ON_LEAVE' ? 'ON_LEAVE' : day?.checkInAt ? (day.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN') : holiday ? 'HOLIDAY' : weekOff ? 'WEEK_OFF' : 'NOT_CHECKED_IN';
 
     const siteDtos = await this.sites.byIds(assigned.map((a) => a.siteId));
+    // On an approved trip the app may also check in at the trip's places: send their fences like the sites'.
+    const tripSites = trip ? await this.sites.byIds(trip.destinations.flatMap((d) => (d.siteId ? [d.siteId] : []))) : [];
     const primary = new Set(assigned.filter((a) => a.isPrimary).map((a) => a.siteId));
     siteDtos.sort((a, b) => Number(primary.has(b.id)) - Number(primary.has(a.id)) || a.name.localeCompare(b.name));
 
+    const sessionPunches = day?.checkInAt ? await this.prisma.punch.findMany({
+      where: { attendanceDayId: day.id, punchType: { in: ['CHECK_IN', 'CHECK_OUT'] } }, select: { punchType: true, serverTime: true },
+    }) : [];
+    // Checked out, and still inside today's check-in window: the app offers Check In again (another session).
+    const canCheckInAgain = state === 'CHECKED_OUT' && !!day && !day.isAutoCheckout && !day.isFinalized && window?.active?.date === date;
     const lastBreak = usableOpen ? await this.prisma.punch.findFirst({
       where: { attendanceDayId: usableOpen.id, punchType: { in: ['BREAK_OUT', 'BREAK_IN'] } },
       orderBy: [{ serverTime: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], select: { punchType: true },
@@ -66,12 +77,28 @@ export class MeService {
       late_minutes: day?.lateMinutes ?? 0,
       worked_minutes: day?.workedMinutes ?? 0,
       break_minutes: day?.breakMinutes ?? 0,
+      away_minutes: day?.awayMinutes ?? 0,
+      can_check_in_again: canCheckInAgain,
+      sessions: sessionsOf(sessionPunches).map((x) => ({ check_in_at: x.check_in_at, check_out_at: x.check_out_at })),
       on_break: lastBreak?.punchType === 'BREAK_OUT',
       sites: siteDtos.map((x) => ({
         id: x.id, code: x.code, name: x.name, geofence_type: x.geofence_type, center: x.center, radius_m: x.radius_m, polygon: x.polygon,
         max_accuracy_m: x.max_accuracy_m, is_primary: primary.has(x.id),
         timezone: x.timezone, allowed_from: x.allowed_from, allowed_to: x.allowed_to,
       })),
+      travel: trip && {
+        id: trip.id, purpose: trip.purpose, start_date: ymd(trip.startDate), end_date: ymd(trip.endDate),
+        places: trip.destinations.flatMap((d) => {
+          const site = d.siteId ? tripSites.find((x) => x.id === d.siteId) : null;
+          if (site) {
+            return [{ id: site.id, code: site.code, name: site.name, geofence_type: site.geofence_type, center: site.center, radius_m: site.radius_m, polygon: site.polygon,
+              max_accuracy_m: site.max_accuracy_m, is_primary: false, timezone: site.timezone, allowed_from: site.allowed_from, allowed_to: site.allowed_to }];
+          }
+          if (d.siteId || d.latitude === null || d.longitude === null) return [];
+          return [{ id: d.id, code: 'TRIP', name: d.name, geofence_type: 'CIRCLE' as const, center: { lat: Number(d.latitude), lng: Number(d.longitude) }, radius_m: d.radiusM,
+            polygon: null, max_accuracy_m: null, is_primary: false, timezone, allowed_from: null, allowed_to: null }];
+        }),
+      },
       limits: { max_accuracy_m: await this.settings.get('max_accuracy_m'), max_location_age_s: await this.settings.get('max_location_age_s'), strict_accuracy_buffer: await this.settings.get('strict_accuracy_buffer'), ping_interval_min: await this.settings.get('ping_interval_min'), offline_punch_max_age_h: Math.min(12, await this.settings.get('offline_punch_max_age_h')) },
       app: { min_app_version: await this.settings.get('min_app_version'), privacy_policy_version: await this.settings.get('privacy_policy_version'), privacy_policy_url: await this.settings.get('privacy_policy_url') || null },
       device_status: device?.status ?? null,
@@ -120,7 +147,7 @@ export class MeService {
     return {
       date, status: day.status, shift: day.shift && { name: day.shift.name }, shift_start_at: day.shiftStartAt, shift_end_at: day.shiftEndAt,
       check_in_at: day.checkInAt, check_out_at: day.checkOutAt, check_in_site: day.checkInSite, check_out_site: day.checkOutSite,
-      worked_minutes: day.workedMinutes, break_minutes: day.breakMinutes, late_minutes: day.lateMinutes, early_exit_minutes: day.earlyExitMinutes,
+      worked_minutes: day.workedMinutes, break_minutes: day.breakMinutes, away_minutes: day.awayMinutes, late_minutes: day.lateMinutes, early_exit_minutes: day.earlyExitMinutes,
       is_auto_checkout: day.isAutoCheckout, is_manually_edited: day.isManuallyEdited, worked_on_off_day: day.workedOnOffDay, remarks: day.remarks,
       // counted: false marks a check-in / check-out that a later correction or HR edit replaced
       punches: day.punches.map((p) => ({
