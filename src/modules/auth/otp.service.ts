@@ -1,6 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type Redis from 'ioredis';
+import { PushService } from '../../infra/push/push.service';
 import { REDIS } from '../../infra/redis/redis.module';
 import { SMS_PROVIDER, type SmsProvider } from '../../infra/sms/sms.provider';
 import { AppException } from '../../common/errors/app.exception';
@@ -72,17 +73,23 @@ export class OtpService {
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     private readonly settings: SettingsService,
+    private readonly push: PushService,
     config: ConfigService<Env, true>,
   ) {
     this.secret = config.get('OTP_HMAC_SECRET', { infer: true });
+    // Test builds only: SMS_PROVIDER=console is refused in production (env validation), so this is never on there.
+    this.pushOtp = config.get('SMS_PROVIDER', { infer: true }) === 'console' && config.get('NODE_ENV', { infer: true }) !== 'production';
   }
+
+  private readonly logger = new Logger(OtpService.name);
+  private readonly pushOtp: boolean;
 
   /**
    * Applies the send limits, then sends only if `deliver` is true. Callers pass
    * deliver=false for unknown / inactive numbers so the response is identical
    * and the number's existence is not revealed (AUTH-04).
    */
-  async send(phone: string, deliver: boolean): Promise<{ expires_in: number; resend_after: number }> {
+  async send(phone: string, deliver: boolean, pushToken?: string): Promise<{ expires_in: number; resend_after: number }> {
     const expiresIn = await this.settings.get('otp_expiry_s');
     const otp = deliver ? sixDigitOtp() : null;
     const [state, ttl] = await this.redis.eval(
@@ -95,7 +102,21 @@ export class OtpService {
     if (state === 'COOLDOWN') throw new AppException('RATE_LIMITED', `Please wait ${retry} s before requesting a new OTP`, { retry_after: retry });
     if (state === 'SEND_LIMIT') throw new AppException('RATE_LIMITED', 'Too many OTP requests. Try again later.', { retry_after: ttl >= 0 ? retry : OTP_SEND_WINDOW_S });
     if (otp) await this.sms.sendOtp(phone, otp);
+    if (otp && pushToken && this.pushOtp) this.pushToPhone(pushToken, otp, expiresIn);
     return { expires_in: expiresIn, resend_after: OTP_RESEND_AFTER_S };
+  }
+
+  /**
+   * TEST ONLY (no SMS service): the code is pushed to the phone that asked for it, so testers get it without an
+   * admin reading it out. Not safe for real use: whoever types a number gets its code. Never runs in production.
+   */
+  private pushToPhone(token: string, otp: string, expiresIn: number) {
+    const minutes = Math.max(1, Math.round(expiresIn / 60));
+    void this.push.send([{
+      to: token, title: 'Your sign-in code',
+      body: `${otp} is your WorkTrack sign-in code. It expires in ${minutes} min. (Test build)`,
+      data: { type: 'SIGN_IN_OTP', otp },
+    }]).catch((err) => this.logger.warn({ err }, 'OTP push failed'));
   }
 
   /** Atomically verifies and consumes the OTP, or increments the number's wrong-attempt counter. */

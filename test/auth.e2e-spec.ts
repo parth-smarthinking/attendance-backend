@@ -8,6 +8,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureApp } from '../src/bootstrap';
 import { PrismaService } from '../src/infra/prisma/prisma.service';
+import { PushService } from '../src/infra/push/push.service';
 import { ConsoleSmsProvider } from '../src/infra/sms/console-sms.provider';
 import { SMS_PROVIDER } from '../src/infra/sms/sms.provider';
 import { TokenService } from '../src/modules/auth/token.service';
@@ -42,6 +43,7 @@ describe('Auth (e2e, real Postgres + Redis)', () => {
         { employeeCode: 'ADM0001', fullName: 'Hema Admin', phone: '+919844444444', email: 'hema@example.com', role: 'ADMIN', passwordHash: hash },
         { employeeCode: 'MGR0001', fullName: 'Mona Manager', phone: '+919855555555', email: 'mona@example.com', role: 'MANAGER', passwordHash: hash, mfaEnabled: true },
         { employeeCode: 'EMP0004', fullName: 'Second Phone', phone: '+919866666666' },
+        { employeeCode: 'EMP0090', fullName: 'Push Otp', phone: '+919870000090' },
       ],
     });
   });
@@ -81,6 +83,19 @@ describe('Auth (e2e, real Postgres + Redis)', () => {
     expect(inactive.body).toEqual(unknown.body);
     expect(sms.sent.has('+919899999999')).toBe(false);
     expect(sms.sent.has('+919822222222')).toBe(false);
+  });
+
+  it('test builds (SMS_PROVIDER=console) also push the code to the phone that asked, never for unknown numbers', async () => {
+    const push = app.get(PushService);
+    const before = push.sent.length;
+    await http().post('/api/v1/auth/otp/send').send({ phone: '+919899999998', push_token: 'fcm-unknown' }).expect(200);
+    expect(push.sent.length).toBe(before);
+    await http().post('/api/v1/auth/otp/send').send({ phone: '+919870000090', push_token: 'fcm-test-token' }).expect(200);
+    const otp = sms.sent.get('+919870000090')!;
+    expect(push.sent.slice(before)).toEqual([expect.objectContaining({
+      to: 'fcm-test-token', title: 'Your sign-in code', body: expect.stringContaining(otp), data: { type: 'SIGN_IN_OTP', otp },
+    })]);
+    await http().post('/api/v1/auth/otp/send').send({ phone: '+919811111112', push_token: 'x'.repeat(256) }).expect(400);
   });
 
   it('AUTH-03: resend is blocked for 60 s', async () => {

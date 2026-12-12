@@ -36,7 +36,7 @@ export class AuthController {
   @Post('otp/send')
   @HttpCode(200)
   async sendOtp(@Body() dto: OtpSendDto) {
-    return { data: await this.auth.sendOtp(dto.phone) };
+    return { data: await this.auth.sendOtp(dto.phone, dto.push_token) };
   }
 
   @Public()

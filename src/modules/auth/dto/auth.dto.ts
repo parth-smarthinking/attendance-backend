@@ -20,6 +20,12 @@ export class OtpSendDto {
   @IsString()
   @MaxLength(20)
   phone: string;
+
+  @ApiPropertyOptional({ description: 'Test builds only (SMS_PROVIDER=console): this phone\'s FCM token; the code is pushed to it. Ignored otherwise.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  push_token?: string;
 }
 
 export class DeviceInfoDto {
