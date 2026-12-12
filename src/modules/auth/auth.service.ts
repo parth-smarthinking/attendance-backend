@@ -42,14 +42,14 @@ export class AuthService {
   // ------------------------------------------------------------ mobile OTP ---
 
   /** POST /auth/otp/send. Same answer for known and unknown numbers (AUTH-04). */
-  async sendOtp(rawPhone: string) {
+  async sendOtp(rawPhone: string, pushToken?: string) {
     const phone = this.normalisePhone(rawPhone);
     const user = await this.prisma.user.findUnique({
       where: { phone },
       select: { status: true, deletedAt: true },
     });
     const deliver = !!user && user.status === 'ACTIVE' && !user.deletedAt;
-    return this.otp.send(phone, deliver);
+    return this.otp.send(phone, deliver, pushToken);
   }
 
   /** POST /auth/otp/verify: verify OTP, register the phone, issue tokens. */
