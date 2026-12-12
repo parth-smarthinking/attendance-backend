@@ -63,8 +63,7 @@ export class ReportExportService {
   /** GET /reports/exports/:id: status, and a 5-minute download URL once DONE. */
   async status(actor: AuthUser, id: string) {
     const row = await this.prisma.reportExport.findFirst({ where: { id, requester: { companyId: actor.companyId } } });
-    const admin = actor.role === 'SUPER_ADMIN' || actor.role === 'ADMIN';
-    if (!row || (row.requestedBy !== actor.id && !admin)) throw new AppException('NOT_FOUND', 'Export not found');
+    if (!row || (row.requestedBy !== actor.id && actor.role !== 'SUPER_ADMIN')) throw new AppException('NOT_FOUND', 'Export not found');
     return {
       id: row.id, report_type: row.reportType, format: row.format, status: row.status, row_count: row.rowCount, error: row.error,
       created_at: row.createdAt, completed_at: row.completedAt,

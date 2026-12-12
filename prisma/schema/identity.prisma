@@ -33,14 +33,17 @@ model User {
   fullName            String     @map("full_name") @db.VarChar(120)
   /// E.164, e.g. +919876543210
   phone               String     @unique @db.VarChar(15)
-  /// Required for SUPER_ADMIN / ADMIN / MANAGER (enforced by CHECK in SQL)
+  /// Required for SUPER_ADMIN / ADMIN (enforced by CHECK in SQL)
   email               String?    @unique @db.VarChar(150)
   /// bcrypt (cost 12); only for web roles
   passwordHash        String?    @map("password_hash") @db.VarChar(100)
   role                UserRole   @default(EMPLOYEE)
   status              UserStatus @default(ACTIVE)
   departmentId        String?    @map("department_id") @db.Uuid
+  /// The admin this person works under (their admin sees and tracks them)
   managerId           String?    @map("manager_id") @db.Uuid
+  /// A group of their admin's (organising only)
+  groupId             String?    @map("group_id") @db.Uuid
   designation         String?    @db.VarChar(80)
   dateOfJoining       DateTime?  @map("date_of_joining") @db.Date
   profilePhotoKey     String?    @map("profile_photo_key") @db.VarChar(255)
@@ -59,6 +62,8 @@ model User {
   department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   manager    User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
   reports    User[]      @relation("UserManager")
+  group      UserGroup?  @relation("GroupMembers", fields: [groupId], references: [id], onDelete: SetNull)
+  ownedGroups UserGroup[] @relation("GroupOwner")
 
   refreshTokens  RefreshToken[]
   devices        Device[]       @relation("DeviceOwner")
@@ -80,6 +85,8 @@ model User {
   leaveBalances          LeaveBalance[]
   leaveRequests          LeaveRequest[]          @relation("LeaveRequester")
   leaveApprovals         LeaveRequest[]          @relation("LeaveApprover")
+  travelRequests         TravelRequest[]         @relation("TravelRequester")
+  travelApprovals        TravelRequest[]         @relation("TravelApprover")
   regularizations        RegularizationRequest[] @relation("RegRequester")
   regularizationApprovals RegularizationRequest[] @relation("RegApprover")
   overtimeRequests       OvertimeRequest[]       @relation("OtRequester")
@@ -100,6 +107,7 @@ model User {
   @@index([status])
   @@index([role])
   @@index([companyId])
+  @@index([groupId], map: "users_group_id_idx")
   @@map("users")
 }
 
@@ -183,4 +191,23 @@ model UserConsent {
 
   @@unique([userId, policyVersion])
   @@map("user_consents")
+}
+
+/// An admin's group of their own employees (for example by team or project). Organising and filtering only.
+model UserGroup {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  company     Company  @relation(fields: [companyId], references: [id])
+  ownerId     String   @map("owner_id") @db.Uuid
+  owner       User     @relation("GroupOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  name        String   @db.VarChar(80)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  members User[] @relation("GroupMembers")
+
+  @@unique([ownerId, name], map: "user_groups_owner_name_key")
+  @@index([companyId])
+  @@map("user_groups")
 }

@@ -51,8 +51,8 @@ describe('Phase 2 workflows', () => {
     db = app.get(PrismaService);
     await resetDb(db);
     await create('admin', 'SUPER_ADMIN');
-    const manager = await create('manager', 'MANAGER');
-    await create('stranger', 'MANAGER');
+    const manager = await create('manager', 'ADMIN'); // an admin with a team; the Manager role is retired
+    await create('stranger', 'ADMIN'); // another admin's team: sees none of ours
     await create('worker', 'EMPLOYEE', manager, true);
     const shift = await db.shift.create({ data: { name: 'General', startTime: toDbTime('09:00'), endTime: toDbTime('18:00'), weekOffDays: [] } });
     await db.userShift.create({ data: { userId: staff.worker.id, shiftId: shift.id, effectiveFrom: dateOnly(addDays(today, -30)) } });

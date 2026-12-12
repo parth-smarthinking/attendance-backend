@@ -24,6 +24,7 @@ export class SchedulerService implements OnApplicationBootstrap {
     await this.attendance.upsertJobScheduler(Jobs.autoCheckout, every5, { name: Jobs.autoCheckout });
     await this.attendance.upsertJobScheduler(Jobs.shiftReminder, every5, { name: Jobs.shiftReminder });
     await this.attendance.upsertJobScheduler(Jobs.missedCheckoutReminder, every5, { name: Jobs.missedCheckoutReminder });
+    await this.attendance.upsertJobScheduler(Jobs.signalWatch, every5, { name: Jobs.signalWatch });
     await this.attendance.upsertJobScheduler(Jobs.teamAbsenceSummary, { pattern: '0 9 * * *', tz }, { name: Jobs.teamAbsenceSummary }); // 09:00
     await this.attendance.upsertJobScheduler(Jobs.dailyClose, { pattern: '30 * * * *', tz }, { name: Jobs.dailyClose }); // 00:30 close and hourly catch-up for night shifts
     await this.maintenance.upsertJobScheduler(Jobs.selfieCleanup, { pattern: '0 2 * * *', tz }, { name: Jobs.selfieCleanup }); // 02:00

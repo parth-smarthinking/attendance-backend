@@ -112,9 +112,11 @@ export class AttendanceAdminService {
         accuracy_m: p.accuracyM && Number(p.accuracyM), latitude: p.latitude && Number(p.latitude), longitude: p.longitude && Number(p.longitude),
         device: p.device, review_status: p.reviewStatus, review_remark: p.reviewRemark, reviewed_at: p.reviewedAt,
         face_result: p.faceResult, face_reference: p.faceReference, face_score: p.faceScore && Number(p.faceScore), liveness_score: p.livenessScore && Number(p.livenessScore),
+        battery_pct: p.batteryPct,
         selfie_key: p.selfieDeletedAt ? null : p.selfieKey,
         selfie_url: p.selfieKey && !p.selfieDeletedAt ? await this.storage.signedGetUrl(p.selfieKey) : null, // SLF-04
       }))),
+      sessions: sessionsOf(day.punches),
       map: {
         sites: await this.sites.byIds(siteIds),
         points: day.punches.filter((p) => at.get(p.id)?.lat != null).map((p) => ({ punch_id: p.id, punch_type: p.punchType, lat: at.get(p.id)!.lat, lng: at.get(p.id)!.lng, accuracy_m: p.accuracyM && Number(p.accuracyM) })),
@@ -254,8 +256,23 @@ export class AttendanceAdminService {
       user: { id: r.user.id, employee_code: r.user.employeeCode, full_name: r.user.fullName, profile_photo_key: r.user.profilePhotoKey },
       department: r.user.department, shift: r.shift,
       check_in_at: r.checkInAt, check_out_at: r.checkOutAt, check_in_site: r.checkInSite, check_out_site: r.checkOutSite,
-      status: r.status, worked_minutes: r.workedMinutes, break_minutes: r.breakMinutes, late_minutes: r.lateMinutes, early_exit_minutes: r.earlyExitMinutes, overtime_minutes: r.overtimeMinutes,
+      status: r.status, worked_minutes: r.workedMinutes, break_minutes: r.breakMinutes, away_minutes: r.awayMinutes, late_minutes: r.lateMinutes, early_exit_minutes: r.earlyExitMinutes, overtime_minutes: r.overtimeMinutes,
       flags: { is_late: r.isLate, is_early_exit: r.isEarlyExit, is_auto_checkout: r.isAutoCheckout, is_manually_edited: r.isManuallyEdited, worked_on_off_day: r.workedOnOffDay },
     };
   }
+}
+
+/** Check-in → check-out pairs of a day, in order (several a day when the employee checks out and in again). */
+export function sessionsOf(punches: { punchType: string; serverTime: Date; batteryPct?: number | null }[]) {
+  const sessions: { check_in_at: Date; check_out_at: Date | null; check_in_battery_pct: number | null; check_out_battery_pct: number | null }[] = [];
+  for (const p of [...punches].sort((a, b) => +a.serverTime - +b.serverTime)) {
+    const last = sessions[sessions.length - 1];
+    if (p.punchType === 'CHECK_IN') {
+      if (!last || last.check_out_at) sessions.push({ check_in_at: p.serverTime, check_out_at: null, check_in_battery_pct: p.batteryPct ?? null, check_out_battery_pct: null });
+    } else if (p.punchType === 'CHECK_OUT' && last && !last.check_out_at) {
+      last.check_out_at = p.serverTime;
+      last.check_out_battery_pct = p.batteryPct ?? null;
+    }
+  }
+  return sessions;
 }

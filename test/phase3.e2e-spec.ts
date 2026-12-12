@@ -67,8 +67,8 @@ describe('Phase 3 automation and integrations', () => {
     const sales = await db.department.create({ data: { name: 'Sales', code: 'SAL' } });
     await create('owner', 'SUPER_ADMIN');
     await create('hr', 'ADMIN');
-    const manager = await create('manager', 'MANAGER');
-    await create('stranger', 'MANAGER');
+    const manager = await create('manager', 'ADMIN'); // an admin with a team; the Manager role is retired
+    await create('stranger', 'ADMIN'); // another admin's team: sees none of ours
     await create('worker', 'EMPLOYEE', manager, ops.id);
     await create('seller', 'EMPLOYEE', undefined, sales.id);
   });
@@ -225,7 +225,7 @@ describe('Phase 3 automation and integrations', () => {
   });
 
   describe('analytics overview (ANL-01)', () => {
-    it('computes attendance %, late %, blocked trend and departments, scoped for managers', async () => {
+    it('computes attendance %, late %, blocked trend and departments, scoped to an admin\'s team', async () => {
       const days = [addDays(today, -3), addDays(today, -2), addDays(today, -1)];
       await db.attendanceDay.createMany({ data: [
         { userId: staff.worker.id, attendanceDate: dateOnly(days[0]), status: 'PRESENT' },
@@ -243,11 +243,11 @@ describe('Phase 3 automation and integrations', () => {
       await req('owner', 'get', '/analytics/overview?from=2026-01-01&to=2025-01-01').expect(400);
       await req('owner', 'get', '/analytics/overview?from=2024-01-01&to=2026-01-01').expect(400);
 
-      const year = (await req('hr', 'get', '/analytics/overview').expect(200)).body.data;
+      const year = (await req('owner', 'get', '/analytics/overview').expect(200)).body.data;
       expect(year.monthly).toHaveLength(12);
       expect(year.to).toBe(today);
       const range = `?from=${addDays(today, -4)}&to=${today}`;
-      const all = (await req('hr', 'get', '/analytics/overview' + range).expect(200)).body.data;
+      const all = (await req('owner', 'get', '/analytics/overview' + range).expect(200)).body.data;
       // worker: 2 attended of 3 working; seller: 0.5 of 1
       expect(all.summary).toMatchObject({ employees: 2, working_days: 4, attended_days: 2.5, attendance_pct: 62.5, late_count: 1, blocked_attempts: 2 });
       expect(all.departments).toEqual([
@@ -284,7 +284,7 @@ describe('Phase 3 automation and integrations', () => {
     afterAll(() => close(face));
 
     it('reports a missing face service clearly', async () => {
-      expect((await enrol('hr').expect(503)).body.error.code).toBe('SERVICE_UNAVAILABLE');
+      expect((await enrol('owner').expect(503)).body.error.code).toBe('SERVICE_UNAVAILABLE');
     });
 
     it('enrols from 3 photos, keeps only the encrypted embedding, and validates the photos', async () => {
@@ -300,21 +300,21 @@ describe('Phase 3 automation and integrations', () => {
         res.end(JSON.stringify({ model_version: 'arcface-test', faces }));
       }, 47123);
 
-      expect((await req('hr', 'get', `/users/${staff.worker.id}/face`).expect(200)).body.data.status).toBe('NOT_ENROLLED');
-      await enrol('manager').expect(403);
-      await enrol('hr', 2).expect(400);
-      await enrol('hr', 3, randomUUID()).expect(404);
+      expect((await req('owner', 'get', `/users/${staff.worker.id}/face`).expect(200)).body.data.status).toBe('NOT_ENROLLED');
+      await enrol('stranger').expect(404); // another admin's team
+      await enrol('owner', 2).expect(400);
+      await enrol('owner', 3, randomUUID()).expect(404);
       mode = 'mismatch';
-      expect((await enrol('hr').expect(400)).body.error.message).toContain('same person');
+      expect((await enrol('owner').expect(400)).body.error.message).toContain('same person');
       mode = 'spoof';
-      expect((await enrol('hr').expect(422)).body.error.code).toBe('LIVENESS_FAILED');
+      expect((await enrol('owner').expect(422)).body.error.code).toBe('LIVENESS_FAILED');
       mode = 'two-faces';
-      expect((await enrol('hr').expect(400)).body.error.message).toContain('more than one face');
+      expect((await enrol('owner').expect(400)).body.error.message).toContain('more than one face');
       expect(await db.faceProfile.count()).toBe(0);
 
       mode = 'ok';
-      const done = (await enrol('hr').expect(200)).body.data;
-      expect(done).toMatchObject({ status: 'ACTIVE', model_version: 'arcface-test', enrolled_by: staff.hr.id });
+      const done = (await enrol('owner').expect(200)).body.data;
+      expect(done).toMatchObject({ status: 'ACTIVE', model_version: 'arcface-test', enrolled_by: staff.owner.id });
       expect(auth).toBe('Bearer face-test-token');
       const row = await db.faceProfile.findUniqueOrThrow({ where: { userId: staff.worker.id } });
       expect(row.referencePhotoKeys).toEqual([]);
@@ -322,26 +322,26 @@ describe('Phase 3 automation and integrations', () => {
       const plain = open(encryptionKey(app.get(ConfigService).get('DATA_ENCRYPTION_KEY')), row.embedding);
       const stored = new Float32Array(plain.buffer, plain.byteOffset, 512);
       expect(Math.hypot(...stored)).toBeCloseTo(1, 4);
-      expect((await req('hr', 'get', `/users/${staff.worker.id}/face`).expect(200)).body.data.status).toBe('ACTIVE');
+      expect((await req('owner', 'get', `/users/${staff.worker.id}/face`).expect(200)).body.data.status).toBe('ACTIVE');
       expect(await db.auditLog.count({ where: { entityType: 'face_profile', action: 'FACE_ENROL' } })).toBe(1);
     });
 
     it('reset wipes the embedding and is audited with the reason', async () => {
-      await req('manager', 'post', `/users/${staff.worker.id}/face/reset`).send({}).expect(403);
-      await req('hr', 'post', `/users/${staff.seller.id}/face/reset`).send({}).expect(404);
+      await req('stranger', 'post', `/users/${staff.worker.id}/face/reset`).send({}).expect(404);
+      await req('owner', 'post', `/users/${staff.seller.id}/face/reset`).send({}).expect(404);
       const done = (await req('owner', 'post', `/users/${staff.worker.id}/face/reset`).send({ reason: 'New glasses' }).expect(200)).body.data;
       expect(done.status).toBe('RESET');
       expect((await db.faceProfile.findUniqueOrThrow({ where: { userId: staff.worker.id } })).embedding.length).toBe(0);
       await req('owner', 'post', `/users/${staff.worker.id}/face/reset`).send({}).expect(404);
       expect(await db.auditLog.findFirst({ where: { action: 'FACE_RESET' } })).toMatchObject({ reason: 'New glasses' });
-      expect((await enrol('hr').expect(200)).body.data.status).toBe('ACTIVE');
+      expect((await enrol('owner').expect(200)).body.data.status).toBe('ACTIVE');
       expect(await db.auditLog.count({ where: { action: 'FACE_RE_ENROL' } })).toBe(1);
     });
   });
   describe('face check at check-in and check-out (FACE-02..04)', () => {
     let face: Server | undefined;
     let calls = 0;
-    let mode: 'ok' | 'low' | 'mismatch' | 'spoof' | 'none' = 'ok';
+    let mode: 'ok' | 'low' | 'mismatch' | 'spoof' | 'spoof-other' | 'none' = 'ok';
     let pair: 'same' | 'different' | null = null;
     let lastImages = 0;
     let jpeg: Buffer;
@@ -377,6 +377,7 @@ describe('Phase 3 automation and integrations', () => {
           : mode === 'low' ? { embedding: blend(0.65), liveness: 0.98, face_count: 1 }
           : mode === 'mismatch' ? { embedding: other, liveness: 0.98, face_count: 1 }
           : mode === 'spoof' ? { embedding: reference, liveness: 0.05, face_count: 1 }
+          : mode === 'spoof-other' ? { embedding: other, liveness: 0.05, face_count: 1 }
           : { liveness: 0.9, face_count: 0 };
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ model_version: 'arcface-test', faces: Array.from({ length: images }, one) }));
@@ -428,47 +429,63 @@ describe('Phase 3 automation and integrations', () => {
       expect(low.faceReference).toBe('PROFILE');
       expect(Number(match.faceScore)).toBeGreaterThan(0.99);
 
-      const list = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=LOW_CONFIDENCE`).expect(200)).body.data;
+      const list = (await req('owner', 'get', `/punches?from=${today}&to=${today}&face_result=LOW_CONFIDENCE`).expect(200)).body.data;
       expect(list.map((p: { id: string }) => p.id)).toEqual([checkIn.punch_id]);
       expect(list[0]).toMatchObject({ face_result: 'LOW_CONFIDENCE', review_status: 'SUSPICIOUS' });
       // weakest match first (punches without a score sort last)
-      const sorted = (await req('hr', 'get', `/punches?from=${today}&to=${today}&sort=face_score`).expect(200)).body.data;
+      const sorted = (await req('owner', 'get', `/punches?from=${today}&to=${today}&sort=face_score`).expect(200)).body.data;
       expect(sorted.slice(0, 2).map((p: { id: string }) => p.id)).toEqual([checkIn.punch_id, checkOut.punch_id]);
     });
 
-    it('people without a face profile: check-in needs one live face, check-out is compared with the check-in selfie', async () => {
+    it('people without a face profile: the first accepted check-in selfie becomes their face, and every later punch is compared with it', async () => {
       mode = 'none';
       expect((await punch('walker', 'check-in').expect(422)).body.error.message).toContain('No face');
       mode = 'spoof';
       expect((await punch('walker', 'check-in').expect(422)).body.error.code).toBe('LIVENESS_FAILED');
+      const walkerId = (await db.user.findFirstOrThrow({ where: { devices: { some: { deviceUid: phones.walker.uid } } } })).id;
+      expect(await db.faceProfile.count({ where: { userId: walkerId } })).toBe(0); // a refused selfie is never registered
+
       mode = 'ok';
       const before = calls;
       const res = (await punch('walker', 'check-in').expect(201)).body.data;
       expect(calls).toBe(before + 1);
       expect(lastImages).toBe(1);
       expect(await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).toMatchObject({ faceResult: 'NOT_CHECKED', faceScore: null, faceReference: null });
-      const notChecked = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=NOT_CHECKED`).expect(200)).body.data;
-      expect(notChecked.map((p: { id: string }) => p.id)).toContain(res.punch_id);
+      expect(await db.faceProfile.findUniqueOrThrow({ where: { userId: walkerId } })).toMatchObject({ status: 'ACTIVE', enrolledBy: null, modelVersion: 'arcface-test' });
+      expect(await db.auditLog.findFirst({ where: { entityType: 'face_profile', action: 'FACE_ENROL', actorId: walkerId } })).toMatchObject({ reason: 'Registered from the first check-in selfie' });
+      expect((await req('owner', 'get', `/users/${walkerId}/face`).expect(200)).body.data.status).toBe('ACTIVE');
 
-      pair = 'different';
-      const refused = (await punch('walker', 'check-out').expect(422)).body.error;
-      expect(lastImages).toBe(2);
-      expect(refused).toMatchObject({ code: 'FACE_MISMATCH', message: 'Your face does not match your check-in selfie', details: { face_reference: 'CHECK_IN' } });
-      expect(await db.blockedAttempt.count({ where: { userId: (await db.punch.findUniqueOrThrow({ where: { id: res.punch_id } })).userId, reason: 'FACE_MISMATCH' } })).toBe(2);
+      // someone else is told the face does not match, even when their selfie would also fail the liveness check
+      for (const m of ['mismatch', 'spoof-other'] as const) {
+        mode = m;
+        const refused = (await punch('walker', 'check-out').expect(422)).body.error;
+        expect(lastImages).toBe(1);
+        expect(refused).toMatchObject({ code: 'FACE_MISMATCH', message: 'Face not matching. This selfie does not match the registered face for this account', details: { face_reference: 'PROFILE' } });
+      }
 
-      pair = 'same';
+      mode = 'ok';
       const out = (await punch('walker', 'check-out').expect(201)).body.data;
-      const row = await db.punch.findUniqueOrThrow({ where: { id: out.punch_id } });
-      expect(row).toMatchObject({ faceResult: 'MATCH', faceReference: 'CHECK_IN', reviewStatus: 'NONE' });
-      expect(Number(row.faceScore)).toBeCloseTo(0.9, 2);
-      const listed = (await req('hr', 'get', `/punches?from=${today}&to=${today}&face_result=MATCH`).expect(200)).body.data;
-      expect(listed.find((p: { id: string }) => p.id === out.punch_id)).toMatchObject({ face_reference: 'CHECK_IN' });
+      expect(await db.punch.findUniqueOrThrow({ where: { id: out.punch_id } })).toMatchObject({ faceResult: 'MATCH', faceReference: 'PROFILE', reviewStatus: 'NONE' });
+
+      // the next session's check-in is compared too: a colleague cannot check in
+      mode = 'mismatch';
+      expect((await punch('walker', 'check-in').expect(422)).body.error.code).toBe('FACE_MISMATCH');
+
+      // someone with check-ins from before this rule (no registered face): their earliest check-in selfie becomes it
+      await db.faceProfile.delete({ where: { userId: walkerId } });
+      pair = 'different';
+      expect((await punch('walker', 'check-in').expect(422)).body.error).toMatchObject({ code: 'FACE_MISMATCH', details: { face_reference: 'PROFILE' } });
+      expect(lastImages).toBe(2);
+      expect((await db.faceProfile.findUniqueOrThrow({ where: { userId: walkerId } })).status).toBe('ACTIVE');
       pair = null;
+      mode = 'ok';
+      const again = (await punch('walker', 'check-in').expect(201)).body.data;
+      expect(await db.punch.findUniqueOrThrow({ where: { id: again.punch_id } })).toMatchObject({ faceResult: 'MATCH', faceReference: 'PROFILE' });
     });
 
     it('a face service outage never stops attendance', async () => {
       mode = 'ok';
-      const enrol = req('hr', 'post', `/users/${staff.seller.id}/face/enrol`);
+      const enrol = req('owner', 'post', `/users/${staff.seller.id}/face/enrol`);
       for (let i = 0; i < 3; i++) enrol.attach('photos', jpeg, { filename: `p${i}.jpg`, contentType: 'image/jpeg' });
       await enrol.expect(200);
       await close(face);
@@ -696,9 +713,9 @@ describe('Phase 3 automation and integrations', () => {
 
     it('an alert about one company\'s employee only notifies that company', async () => {
       const betaEmp = await db.user.findFirstOrThrow({ where: { employeeCode: 'B-EMP3' } });
-      const before = await db.notification.count({ where: { type: 'ALERT' } });
+      const seen = (await db.notification.findMany({ where: { type: 'ALERT' }, select: { id: true } })).map((n) => n.id);
       await db.$transaction((tx) => app.get(AlertService, { strict: false }).raise(tx, 'NEW_DEVICE', betaEmp.id));
-      const created = await db.notification.findMany({ where: { type: 'ALERT' }, skip: before, include: { user: { select: { companyId: true } } } });
+      const created = await db.notification.findMany({ where: { type: 'ALERT', id: { notIn: seen } }, include: { user: { select: { companyId: true } } } });
       expect(created.length).toBeGreaterThan(0);
       expect(created.every((n) => n.user.companyId === betaEmp.companyId)).toBe(true);
     });

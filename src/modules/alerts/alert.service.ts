@@ -18,6 +18,7 @@ const details = {
   LOCATION_OFF_DURING_SHIFT: ['MEDIUM', 'Location was disabled during an open shift'],
   NEW_DEVICE: ['LOW', 'A mobile device was registered'],
   REPEATED_BLOCKS: ['MEDIUM', 'Several attendance attempts were blocked within one hour'],
+  LOCATION_SIGNAL_LOST: ['MEDIUM', 'Location updates stopped (app closed, phone off, battery saver or no network)'],
 } as const;
 
 const relations = {
@@ -42,10 +43,7 @@ export class AlertService {
     const alert = await tx.alert.create({ data: { alertType: type, severity, userId, siteId: options.siteId, message, data: options.data } });
     const employee = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { managerId: true, fullName: true, companyId: true } });
     const recipients = await tx.user.findMany({
-      where: { deletedAt: null, status: 'ACTIVE', companyId: employee.companyId, OR: [
-        { role: { in: ['ADMIN', 'SUPER_ADMIN'] } },
-        ...(employee.managerId ? [{ id: employee.managerId, role: 'MANAGER' as const }] : []),
-      ] },
+      where: this.scope.overseersWhere(employee),
       select: { id: true },
     });
     await tx.notification.createMany({ data: recipients.map(recipient => ({

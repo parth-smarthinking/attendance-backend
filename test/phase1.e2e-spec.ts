@@ -52,7 +52,7 @@ describe('Phase 1 (e2e)', () => {
   const bearer = (t: string) => ({ Authorization: `Bearer ${t}` });
 
   let admin = ''; // SUPER_ADMIN web token
-  let manager = '';
+  let manager = ''; // an ADMIN with a team (E1, E3); the Manager role is retired
   let ids: Record<string, string> = {};
   const tok: Record<string, string> = {};
 
@@ -148,8 +148,8 @@ describe('Phase 1 (e2e)', () => {
       expect((await admin$('post', '/sites', { code: 'BAD3', name: 'Line', geofence_type: 'POLYGON', polygon: [{ lat: 23, lng: 72 }, { lat: 23.01, lng: 72 }] })).status).toBe(400);
     });
 
-    it('creates employees, a manager and a team structure; Admin cannot create admins', async () => {
-      const mgr = await admin$('post', '/users', { employee_code: 'MGR1', full_name: 'Mona Manager', phone: '9811100001', email: 'mona@example.com', role: 'MANAGER', password: PASSWORD, department_id: ids.dept });
+    it('creates employees, an admin and her team; Admin cannot create admins', async () => {
+      const mgr = await admin$('post', '/users', { employee_code: 'MGR1', full_name: 'Mona Admin', phone: '9811100001', email: 'mona@example.com', role: 'ADMIN', password: PASSWORD, department_id: ids.dept });
       expect(mgr.status).toBe(201);
       ids.mgr = mgr.body.data.id;
       expect(mgr.body.data.phone).toBe('+919811100001'); // normalised to E.164
@@ -175,8 +175,9 @@ describe('Phase 1 (e2e)', () => {
       const denied = await admin$('post', '/users', { employee_code: 'HR2', full_name: 'Another', phone: '+919811100021', email: 'a@example.com', role: 'ADMIN', password: PASSWORD }, hrToken);
       expect(denied.status).toBe(403);
       expect((await admin$('post', '/users', { employee_code: 'E1', full_name: 'Dup', phone: '+919811100099', site_ids: [ids.ho], primary_site_id: ids.ho, shift_id: ids.shift }, hrToken)).status).toBe(409);
-      // Manager needs an email (DB rule + validation)
-      expect((await admin$('post', '/users', { employee_code: 'MGR9', full_name: 'No Email', phone: '+919811100030', role: 'MANAGER' })).status).toBe(400);
+      // admins need an email (DB rule + validation); the retired Manager role is refused
+      expect((await admin$('post', '/users', { employee_code: 'MGR9', full_name: 'No Email', phone: '+919811100030', role: 'ADMIN' })).status).toBe(400);
+      expect((await admin$('post', '/users', { employee_code: 'MGR8', full_name: 'Old Role', phone: '+919811100031', email: 'old@example.com', role: 'MANAGER', password: PASSWORD })).status).toBe(400);
 
       manager = await webLogin('mona@example.com');
     });
@@ -479,7 +480,7 @@ describe('Phase 1 (e2e)', () => {
       expect(filtered.body.data.every((b: any) => b.reason === 'MOCK_LOCATION')).toBe(true);
     });
 
-    it('Manager sees only their own team on every list and detail', async () => {
+    it('an Admin sees only the people under them on every list and detail', async () => {
       const from = today();
       const [users, att, punches, blocked, dash] = await Promise.all([
         admin$('get', '/users', undefined, manager),
@@ -499,15 +500,16 @@ describe('Phase 1 (e2e)', () => {
       const e2Day = await prisma.attendanceDay.findFirstOrThrow({ where: { userId: ids.e2 } });
       expect((await admin$('get', `/attendance/${e2Day.id}`, undefined, manager)).status).toBe(404); // not revealed
       expect((await admin$('get', `/users/${ids.e2}`, undefined, manager)).status).toBe(404);
-      // and a manager cannot write
-      expect((await admin$('post', '/departments', { name: 'X', code: 'X' }, manager)).status).toBe(403);
-      expect((await admin$('patch', `/attendance/${e2Day.id}`, { status: 'PRESENT', reason: 'nope' }, manager)).status).toBe(403);
+      // and cannot change other people's records, or read the company-wide audit log
+      expect((await admin$('patch', `/attendance/${e2Day.id}`, { status: 'PRESENT', reason: 'nope' }, manager)).status).toBe(404);
+      expect((await admin$('patch', `/users/${ids.e2}`, { designation: 'nope' }, manager)).status).toBe(404);
+      expect((await admin$('get', '/audit-logs', undefined, manager)).status).toBe(403);
     });
 
     it('today board: counts and state filter', async () => {
       const res = await admin$('get', '/dashboard/today');
       expect(res.status).toBe(200);
-      expect(res.body.counts).toMatchObject({ total_tracked: 6 }) // the manager + five employees; admins are not tracked;
+      expect(res.body.counts).toMatchObject({ total_tracked: 5 }) // five employees; admins are not tracked;
       expect(res.body.counts.present_today).toBeGreaterThanOrEqual(3);
       const notIn = await admin$('get', '/dashboard/today?state=NOT_YET_IN');
       expect(notIn.body.data.every((r: any) => r.state === 'NOT_YET_IN')).toBe(true);
@@ -701,7 +703,7 @@ describe('Phase 1 (e2e)', () => {
       expect((await admin$('post', '/reports/export', { report_type: 'daily', format: 'PDF', filters: { evil: 1 } })).status).toBe(400);
     });
 
-    it('a Manager\'s report only contains their team', async () => {
+    it('an Admin\'s report only contains their team', async () => {
       const res = await admin$('get', `/reports/payroll?month=${month()}&limit=100`, undefined, manager);
       const codes = res.body.data.rows.map((r: any) => r.emp_code).sort();
       expect(codes).toEqual(['C001', 'E1', 'E3'].sort());
@@ -731,7 +733,7 @@ describe('Phase 1 (e2e)', () => {
       expect(await resolver.forUserOnDate(users[1].id, tomorrow)).toMatchObject({ weekOffDays: [] });
     });
 
-    it('exports only the manager’s filtered rows and rejects employee exports', async () => {
+    it('exports only the admin’s filtered rows and rejects employee exports', async () => {
       const response = await http().get(api('/users/export?search=E1')).set(bearer(manager)).buffer().parse((res, cb) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));

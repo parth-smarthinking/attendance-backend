@@ -15,6 +15,7 @@ export const Jobs = {
   pushReceipts: 'push-receipts',
   shiftReminder: 'shift-reminder',
   missedCheckoutReminder: 'missed-checkout-reminder',
+  signalWatch: 'signal-watch', // LOCATION_SIGNAL_LOST: pings stopped during a shift
   teamAbsenceSummary: 'team-absence-summary', // NTF-01 push: daily absent list to managers
   reportExport: 'report-export',
   pingRetention: 'ping-retention',

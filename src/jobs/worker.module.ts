@@ -17,6 +17,7 @@ import { WebhookDeliveryService } from '../modules/integrations/webhook-delivery
 import { MaintenanceService } from './maintenance.service';
 import { AttendanceProcessor, IntegrationsProcessor, MaintenanceProcessor, ReportsProcessor } from './processors';
 import { SchedulerService } from './scheduler.service';
+import { TrackingModule } from '../modules/tracking/tracking.module';
 
 /**
  * Background worker process (BRD 7.9, container "worker"). Same codebase and domain services as
@@ -24,7 +25,7 @@ import { SchedulerService } from './scheduler.service';
  *
  *   [P1] auto-checkout (5 min), daily-close (00:30), shift-reminder (5 min), missed-checkout-reminder (5 min),
  *        selfie-cleanup (02:00), refresh-token-cleanup (03:30), report-export (on demand)
- *   [P2] ping-evaluation (LEFT_SITE), alert fan-out, location-ping partitions
+ *   [P2] ping-evaluation (LEFT_SITE), signal-watch (LOCATION_SIGNAL_LOST, 5 min), alert fan-out, location-ping partitions
  *        (daily: ensure_location_ping_partitions + drop > 90 days)
  *   [P3] face-verify, webhook-delivery (3 retries), hrms-sync (nightly)
  *
@@ -44,6 +45,7 @@ import { SchedulerService } from './scheduler.service';
     AccessScopeModule,
     AttendanceCoreModule,
     ReportsCoreModule,
+    TrackingModule,
   ],
   providers: [AlertDeliveryService, MaintenanceService, WebhookDeliveryService, AttendanceProcessor, ReportsProcessor, MaintenanceProcessor, IntegrationsProcessor, SchedulerService],
 })

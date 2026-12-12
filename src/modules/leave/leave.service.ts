@@ -110,7 +110,7 @@ export class LeaveService {
     if (!reason || dto.days === 0 || !Number.isInteger(dto.days * 2)) invalid('Enter a reason and a nonzero multiple of half a day');
     return this.prisma.$transaction(async tx => {
       await this.days.lockUser(tx, dto.user_id);
-      const user = await tx.user.findFirst({ where: { id: dto.user_id, deletedAt: null, companyId: actor.companyId } });
+      const user = await tx.user.findFirst({ where: { AND: [this.scope.userWhere(actor), { id: dto.user_id }] } });
       const type = await tx.leaveType.findFirst({ where: { id: dto.leave_type_id, companyId: actor.companyId } });
       if (!user || !type) throw new AppException('NOT_FOUND', 'User or leave type not found');
       const before = await this.balance(tx, user.id, type, dto.year);
@@ -185,7 +185,7 @@ export class LeaveService {
         if (keyFields.userId !== actor.id) throw new AppException('NOT_FOUND', 'Leave request not found');
       } else {
         if (keyFields.userId === actor.id) throw new AppException('FORBIDDEN', 'You cannot decide your own leave request');
-        if (!this.scope.isAdmin(actor) && !await tx.user.count({ where: { id: keyFields.userId, managerId: actor.id, deletedAt: null } })) {
+        if (!await tx.user.count({ where: { AND: [this.scope.userWhere(actor), { id: keyFields.userId }] } })) {
           throw new AppException('NOT_FOUND', 'Leave request not found');
         }
       }
@@ -195,7 +195,7 @@ export class LeaveService {
       if (action === 'CANCELLED') {
         if (before.status !== 'PENDING' && (before.status !== 'APPROVED' || ymd(before.fromDate) <= today)) conflict('Only pending requests and future approved leave can be cancelled');
       } else if (before.status !== 'PENDING') {
-        if (before.status === 'CANCELLED' || !this.scope.isAdmin(actor) || !reason) conflict('Only an administrator can override a leave decision, with a remark');
+        if (before.status === 'CANCELLED' || !this.scope.seesEveryone(actor) || !reason) conflict('Only a Super Admin can override a leave decision, with a remark');
       }
       const quantity = before.isHalfDay ? .5 : 1;
       let total = +before.days;

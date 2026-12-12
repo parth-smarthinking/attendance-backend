@@ -41,7 +41,7 @@ describe('Auth (e2e, real Postgres + Redis)', () => {
         { employeeCode: 'EMP0002', fullName: 'Ravi Inactive', phone: '+919822222222', status: 'INACTIVE' },
         { employeeCode: 'EMP0003', fullName: 'Lock Test', phone: '+919833333333' },
         { employeeCode: 'ADM0001', fullName: 'Hema Admin', phone: '+919844444444', email: 'hema@example.com', role: 'ADMIN', passwordHash: hash },
-        { employeeCode: 'MGR0001', fullName: 'Mona Manager', phone: '+919855555555', email: 'mona@example.com', role: 'MANAGER', passwordHash: hash, mfaEnabled: true },
+        { employeeCode: 'MGR0001', fullName: 'Mona Admin', phone: '+919855555555', email: 'mona@example.com', role: 'ADMIN', passwordHash: hash, mfaEnabled: true },
         { employeeCode: 'EMP0004', fullName: 'Second Phone', phone: '+919866666666' },
         { employeeCode: 'EMP0090', fullName: 'Push Otp', phone: '+919870000090' },
       ],
@@ -267,7 +267,7 @@ describe('Auth (e2e, real Postgres + Redis)', () => {
       .post('/api/v1/auth/login/otp')
       .send({ mfa_token: step1.body.data.mfa_token, otp })
       .expect(200);
-    expect(step2.body.data.user.role).toBe('MANAGER');
+    expect(step2.body.data.user.role).toBe('ADMIN');
 
     // challenge is single use
     await http().post('/api/v1/auth/login/otp').send({ mfa_token: step1.body.data.mfa_token, otp }).expect(401);

@@ -83,8 +83,8 @@ export class IntegrationsController {
 
   @Public() @UseGuards(ApiKeyGuard) @RequireApiScope('payroll:read') @Get('payroll')
   async payroll(@Query() q: PayrollQuery, @Req() req: Request & { apiClient: ApiClientContext }, @Res({ passthrough: true }) res: Response) {
-    // An API client sees the whole organisation, like an Admin report.
-    const actor: AuthUser = { id: req.apiClient.createdBy ?? req.apiClient.id, role: 'ADMIN', companyId: req.apiClient.companyId, deviceId: null, sessionId: `api-client:${req.apiClient.id}` };
+    // An API client sees the whole organisation, like a Super Admin's report.
+    const actor: AuthUser = { id: req.apiClient.createdBy ?? req.apiClient.id, role: 'SUPER_ADMIN', companyId: req.apiClient.companyId, deviceId: null, sessionId: `api-client:${req.apiClient.id}` };
     const report = await this.reports.run('payroll', actor, { month: q.month, department_id: q.department_id });
     if (q.format === 'csv') {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');

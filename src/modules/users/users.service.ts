@@ -23,6 +23,7 @@ const ADMIN_TIER: UserRole[] = ['SUPER_ADMIN', 'ADMIN'];
 const listInclude = (date: string) => ({
   department: { select: { id: true, name: true, code: true } },
   manager: { select: { id: true, fullName: true, employeeCode: true } },
+  group: { select: { id: true, name: true } },
   siteAssignments: { include: { site: { select: { id: true, code: true, name: true } } }, orderBy: [{ isPrimary: 'desc' as const }, { assignedAt: 'asc' as const }] },
   shiftAssignments: { include: datedShiftInclude(dateOnly(date)), orderBy: { effectiveFrom: 'desc' as const } },
   devices: { select: { id: true, status: true, model: true, platform: true, lastSeenAt: true }, orderBy: { createdAt: 'desc' as const } },
@@ -30,7 +31,10 @@ const listInclude = (date: string) => ({
 
 type UserRow = Prisma.UserGetPayload<{ include: ReturnType<typeof listInclude> }>;
 
-/** ADM-03, SHF-03, SITE-06, AUTH-07: employees, managers and admins. */
+/**
+ * ADM-03, SHF-03, SITE-06, AUTH-07: employees and admins. Super Admins create admins; an Admin creates employees,
+ * who always work under that Admin (`manager_id`), and can put them in their own groups.
+ */
 @Injectable()
 export class UsersService {
   constructor(
@@ -73,6 +77,7 @@ export class UsersService {
           ...(q.role && { role: q.role }),
           ...(q.department_id && { departmentId: q.department_id }),
           ...(q.manager_id && { managerId: q.manager_id }),
+          ...(q.group_id && { groupId: q.group_id }),
           ...(q.is_attendance_tracked !== undefined && { isAttendanceTracked: q.is_attendance_tracked }),
           ...(q.site_id && { siteAssignments: { some: { siteId: q.site_id } } }),
           ...(q.search && {
@@ -131,16 +136,18 @@ export class UsersService {
   async create(dto: CreateUserDto, actor: AuthUser, meta: RequestMeta) {
     const role: UserRole = dto.role ?? 'EMPLOYEE';
     this.assertCanManageRole(actor, role);
-    const input = await this.normalise(dto, role, actor.companyId);
+    const managerId = this.placement(actor, role, dto.manager_id);
+    const input = await this.normalise({ ...dto, manager_id: managerId }, role, actor.companyId);
+    const groupId = await this.groupFor(dto.group_id, managerId ?? null, actor.companyId);
     const today = await this.today();
-    // A-28: staff (employees, managers) are tracked by default; admins only when asked.
-    const tracked = dto.is_attendance_tracked ?? (role === 'EMPLOYEE' || role === 'MANAGER');
+    // A-28: employees are tracked by default; admins only when asked.
+    const tracked = dto.is_attendance_tracked ?? role === 'EMPLOYEE';
     if (tracked && role === 'EMPLOYEE' && (!dto.site_ids?.length || !dto.shift_id)) {
       throw new AppException('VALIDATION_ERROR', 'Tracked employees need site_ids, primary_site_id and shift_id', { fields: ['site_ids', 'shift_id'] });
     }
     try {
       const id = await this.prisma.$transaction(async (tx) => {
-        const created = await this.createCore(tx, { ...input, role, isAttendanceTracked: tracked, mfaEnabled: dto.mfa_enabled ?? false }, actor);
+        const created = await this.createCore(tx, { ...input, managerId: managerId ?? null, groupId, role, isAttendanceTracked: tracked, mfaEnabled: dto.mfa_enabled ?? false } as never, actor);
         if (dto.site_ids?.length) await this.replaceSitesCore(tx, created.id, dto.site_ids, dto.primary_site_id ?? dto.site_ids[0], actor.id);
         if (dto.shift_id) await this.assignShiftCore(tx, created.id, dto.shift_id, dto.shift_effective_from ?? dto.date_of_joining ?? today, dto.week_off_override ?? null);
         const after = await tx.user.findUniqueOrThrow({ where: { id: created.id }, include: listInclude(today) });
@@ -161,7 +168,13 @@ export class UsersService {
       this.assertCanManageRole(actor, dto.role);
       if (id === actor.id && dto.role !== before.role) throw new AppException('FORBIDDEN', 'You cannot change your own role');
     }
-    const input = await this.normalise({ ...dto, email: dto.email === undefined ? before.email : dto.email }, role, actor.companyId, id);
+    const managerId = this.placement(actor, role, dto.manager_id, before.managerId);
+    const input = await this.normalise({ ...dto, manager_id: managerId, email: dto.email === undefined ? before.email : dto.email }, role, actor.companyId, id);
+    const owner = managerId === undefined ? before.managerId : managerId;
+    // a new admin keeps the person only in a group of theirs
+    const groupId = dto.group_id !== undefined ? await this.groupFor(dto.group_id, owner, actor.companyId)
+      : owner !== before.managerId ? null : undefined;
+    Object.assign(input, { managerId, groupId });
     const today = await this.today();
     const beforeDto = this.toDto(await this.prisma.user.findFirstOrThrow({ where: { id }, include: listInclude(today) }), today);
     try {
@@ -266,16 +279,16 @@ export class UsersService {
     if (dto.password !== undefined && role === 'EMPLOYEE') fields.push('password');
     if (fields.length) {
       throw new AppException('VALIDATION_ERROR', 'Some fields are invalid', {
-        fields: fields.map((f) => ({ field: f, message: f === 'email' ? 'email is required for Admin and Manager roles' : f === 'password' ? 'password needs 10+ characters with upper, lower case and a digit, and only applies to web roles' : 'invalid phone number' })),
+        fields: fields.map((f) => ({ field: f, message: f === 'email' ? 'email is required for admins' : f === 'password' ? 'password needs 10+ characters with upper, lower case and a digit, and only applies to web roles' : 'invalid phone number' })),
       });
     }
     if (dto.department_id) {
       if (!(await db.department.count({ where: { id: dto.department_id, isActive: true, companyId } }))) throw invalid('department_id', 'Unknown or inactive department');
     }
     if (dto.manager_id) {
-      if (dto.manager_id === excludeUserId) throw invalid('manager_id', 'A user cannot be their own manager');
+      if (dto.manager_id === excludeUserId) throw invalid('manager_id', 'A user cannot work under themself');
       const mgr = await db.user.findFirst({ where: { id: dto.manager_id, deletedAt: null, status: 'ACTIVE', companyId }, select: { role: true } });
-      if (!mgr || mgr.role === 'EMPLOYEE') throw invalid('manager_id', 'manager_id must be an active Manager or Admin');
+      if (!mgr || mgr.role === 'EMPLOYEE') throw invalid('manager_id', 'manager_id must be an active Admin');
     }
     return {
       employeeCode: dto.employee_code?.trim().toUpperCase(),
@@ -345,13 +358,36 @@ export class UsersService {
     await tx.userShift.create({ data: { userId, shiftId, effectiveFrom: from, weekOffOverride: weekOffOverride ?? undefined, hasWeekOffOverride: weekOffOverride !== null } });
   }
 
+  /**
+   * Who a user works under. Only employees work under an admin. An Admin's employees are always their own; a Super
+   * Admin may place an employee under any active admin, or none. `undefined` leaves an existing value alone.
+   */
+  placement(actor: AuthUser, role: UserRole, requested: string | null | undefined, current?: string | null): string | null | undefined {
+    if (role !== 'EMPLOYEE') {
+      if (requested) throw invalid('manager_id', 'Only employees work under an admin');
+      return current === null ? undefined : null; // create: none; update: clear any old one
+    }
+    if (actor.role === 'SUPER_ADMIN') return requested;
+    if (requested !== undefined && requested !== actor.id) throw new AppException('FORBIDDEN', 'Admins can only add employees under themselves');
+    return current === undefined ? actor.id : undefined;
+  }
+
+  /** A group must belong to the admin the person works under. */
+  async groupFor(groupId: string | null | undefined, ownerId: string | null, companyId: string, db: Pick<Tx, 'userGroup'> = this.prisma): Promise<string | null> {
+    if (!groupId) return null;
+    if (!ownerId || !(await db.userGroup.count({ where: { id: groupId, ownerId, companyId } }))) {
+      throw invalid('group_id', 'group_id must be a group of the admin this person works under');
+    }
+    return groupId;
+  }
+
   async requireUser(id: string, actor: AuthUser) {
-    const u = await this.prisma.user.findFirst({ where: { id, deletedAt: null, companyId: actor.companyId } });
+    const u = await this.prisma.user.findFirst({ where: { AND: [this.scope.userWhere(actor), { id }] } });
     if (!u) throw new AppException('NOT_FOUND', 'User not found');
     return u;
   }
 
-  /** BRD 3: only Super Admin creates / edits admins. */
+  /** BRD 3: only Super Admin creates / edits admins; an Admin manages the employees under them (see `requireUser`). */
   assertCanManageRole(actor: AuthUser, targetRole: UserRole) {
     if (ADMIN_TIER.includes(targetRole) && actor.role !== 'SUPER_ADMIN') {
       throw new AppException('FORBIDDEN', 'Only a Super Admin can create or edit admins');
@@ -388,6 +424,7 @@ export class UsersService {
       id: u.id, employee_code: u.employeeCode, full_name: u.fullName, phone: u.phone, email: u.email, role: u.role, status: u.status,
       department: u.department && { id: u.department.id, name: u.department.name, code: u.department.code },
       manager: u.manager && { id: u.manager.id, full_name: u.manager.fullName, employee_code: u.manager.employeeCode },
+      group: u.group && { id: u.group.id, name: u.group.name },
       designation: u.designation, date_of_joining: u.dateOfJoining ? ymd(u.dateOfJoining) : null,
       profile_photo_key: u.profilePhotoKey, is_attendance_tracked: u.isAttendanceTracked, mfa_enabled: u.mfaEnabled,
       last_login_at: u.lastLoginAt,

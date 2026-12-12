@@ -29,21 +29,26 @@ Authorization: Bearer {FACE_SERVICE_TOKEN}
 
 ## Punch-time check (FACE-02..04)
 
-`FaceVerifierService.verify()` runs before the punch transaction (5 s timeout). What the selfie is compared with:
+`FaceVerifierService.verify()` runs before the punch transaction (5 s timeout). Every check-in, check-out and break
+is compared with the person's **registered face** (`face_reference=PROFILE`):
 
-| Person | Check-in | Check-out / break |
-|---|---|---|
-| ACTIVE face profile | enrolled face (`face_reference=PROFILE`) | enrolled face (`PROFILE`) |
-| no profile | only checked for exactly one live face, saved `NOT_CHECKED` | that day's check-in selfie (`face_reference=CHECK_IN`) |
+| Person | Registered face |
+|---|---|
+| enrolled by an admin (3 photos) | that enrolment |
+| not enrolled, has stored check-in selfies | their earliest check-in selfie (after an admin reset: the earliest since the reset), saved as the face profile the first time it is needed |
+| not enrolled, first check-in ever | none yet: this selfie is only checked for one live face, and once the check-in is accepted it becomes the face profile |
 
-So an employee who was never enrolled still cannot have someone else check out for them. If the check-in selfie is
-missing, deleted or has no usable face, the check-out is only checked for one live face and saved `NOT_CHECKED`.
+A face registered from a selfie has `enrolled_by = null` and an audit entry `FACE_ENROL` with reason "Registered from
+the first check-in selfie". If the wrong person's selfie was registered, an admin resets the face (or enrols 3 photos).
+
+The face is compared **before** the liveness check, so a different person is told "Face not matching" rather than
+being told their photo looks like a screen.
 
 Outcomes:
 
 | Outcome | Punch |
 |---|---|
-| no face / more than one face / score < `face_match_threshold` | blocked `FACE_MISMATCH` (422, logged as a blocked attempt) |
+| no face / more than one face / score < `face_match_threshold` ("Face not matching …") | blocked `FACE_MISMATCH` (422, logged as a blocked attempt) |
 | liveness < `face_liveness_min`, or face too close to the edge for the liveness check | blocked `LIVENESS_FAILED` |
 | score < `face_suspicious_below` | accepted, `face_result=LOW_CONFIDENCE`, `review_status=SUSPICIOUS` |
 | otherwise | accepted, `MATCH` |

@@ -6,6 +6,7 @@
 enum UserRole {
   SUPER_ADMIN
   ADMIN
+  /// Retired: no user can have it (CHECK users_role_not_manager); kept only for old audit_logs rows.
   MANAGER
   EMPLOYEE
 
@@ -185,6 +186,8 @@ enum AlertType {
   LOCATION_OFF_DURING_SHIFT
   NEW_DEVICE
   REPEATED_BLOCKS
+  /// A checked-in employee's location pings stopped arriving
+  LOCATION_SIGNAL_LOST
 
   @@map("alert_type")
 }

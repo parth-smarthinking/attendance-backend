@@ -11,4 +11,5 @@ export const Roles = (...roles: UserRole[]) => SetMetadata(ROLES_KEY, roles);
 
 /** Common role sets from the BRD 3 permission matrix. */
 export const ADMIN_ROLES: UserRole[] = ['SUPER_ADMIN', 'ADMIN'];
-export const WEB_ROLES_ALL: UserRole[] = ['SUPER_ADMIN', 'ADMIN', 'MANAGER'];
+/** Everyone who signs in to the admin web portal (the Manager role is retired). */
+export const WEB_ROLES_ALL: UserRole[] = ['SUPER_ADMIN', 'ADMIN'];
