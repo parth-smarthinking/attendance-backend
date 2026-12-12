@@ -7,8 +7,8 @@
 model Department {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 owning company
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
-  company   Company @relation(fields: [companyId], references: [id])
+  companyId String   @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id])
   name      String   @db.VarChar(100)
   code      String   @db.VarChar(20)
   isActive  Boolean  @default(true) @map("is_active")
@@ -27,8 +27,8 @@ model Department {
 model User {
   id                  String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 owning company
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
-  company   Company @relation(fields: [companyId], references: [id])
+  companyId           String     @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
+  company             Company    @relation(fields: [companyId], references: [id])
   employeeCode        String     @unique @map("employee_code") @db.VarChar(30)
   fullName            String     @map("full_name") @db.VarChar(120)
   /// E.164, e.g. +919876543210
@@ -59,48 +59,50 @@ model User {
   createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  manager    User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
-  reports    User[]      @relation("UserManager")
-  group      UserGroup?  @relation("GroupMembers", fields: [groupId], references: [id], onDelete: SetNull)
+  department  Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  manager     User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports     User[]      @relation("UserManager")
+  group       UserGroup?  @relation("GroupMembers", fields: [groupId], references: [id], onDelete: SetNull)
   ownedGroups UserGroup[] @relation("GroupOwner")
 
-  refreshTokens  RefreshToken[]
-  devices        Device[]       @relation("DeviceOwner")
-  approvedDevices Device[]      @relation("DeviceApprover")
-  consents       UserConsent[]
-  siteAssignments UserSite[]    @relation("UserSiteUser")
-  siteAssignmentsMade UserSite[] @relation("UserSiteAssigner")
-  shiftAssignments UserShift[]
-  attendanceDays AttendanceDay[]
-  punches        Punch[]        @relation("PunchUser")
-  punchesCreated Punch[]        @relation("PunchCreator")
-  punchesReviewed Punch[]       @relation("PunchReviewer")
-  blockedAttempts BlockedAttempt[]
-  settingsUpdated Setting[]
-  auditLogs      AuditLog[]
-  reportExports  ReportExport[]
+  refreshTokens       RefreshToken[]
+  devices             Device[]         @relation("DeviceOwner")
+  approvedDevices     Device[]         @relation("DeviceApprover")
+  consents            UserConsent[]
+  siteAssignments     UserSite[]       @relation("UserSiteUser")
+  siteAssignmentsMade UserSite[]       @relation("UserSiteAssigner")
+  shiftAssignments    UserShift[]
+  attendanceDays      AttendanceDay[]
+  punches             Punch[]          @relation("PunchUser")
+  punchesCreated      Punch[]          @relation("PunchCreator")
+  punchesReviewed     Punch[]          @relation("PunchReviewer")
+  blockedAttempts     BlockedAttempt[]
+  settingsUpdated     Setting[]
+  auditLogs           AuditLog[]
+  reportExports       ReportExport[]
 
   // [P2]
-  leaveBalances          LeaveBalance[]
-  leaveRequests          LeaveRequest[]          @relation("LeaveRequester")
-  leaveApprovals         LeaveRequest[]          @relation("LeaveApprover")
-  travelRequests         TravelRequest[]         @relation("TravelRequester")
-  travelApprovals        TravelRequest[]         @relation("TravelApprover")
-  regularizations        RegularizationRequest[] @relation("RegRequester")
+  leaveBalances           LeaveBalance[]
+  leaveRequests           LeaveRequest[]          @relation("LeaveRequester")
+  leaveApprovals          LeaveRequest[]          @relation("LeaveApprover")
+  travelRequests          TravelRequest[]         @relation("TravelRequester")
+  travelApprovals         TravelRequest[]         @relation("TravelApprover")
+  issueReports            IssueReport[]           @relation("IssueReporter")
+  issuesHandled           IssueReport[]           @relation("IssueHandler")
+  regularizations         RegularizationRequest[] @relation("RegRequester")
   regularizationApprovals RegularizationRequest[] @relation("RegApprover")
-  overtimeRequests       OvertimeRequest[]       @relation("OtRequester")
-  overtimeApprovals      OvertimeRequest[]       @relation("OtApprover")
-  locationPings          LocationPing[]
-  pingLiveWindow         LocationPingLiveWindow?
-  alerts                 Alert[]                 @relation("AlertUser")
-  alertsAcknowledged     Alert[]                 @relation("AlertAcker")
-  notifications          Notification[]
+  overtimeRequests        OvertimeRequest[]       @relation("OtRequester")
+  overtimeApprovals       OvertimeRequest[]       @relation("OtApprover")
+  locationPings           LocationPing[]
+  pingLiveWindow          LocationPingLiveWindow?
+  alerts                  Alert[]                 @relation("AlertUser")
+  alertsAcknowledged      Alert[]                 @relation("AlertAcker")
+  notifications           Notification[]
 
   // [P3]
-  faceProfile         FaceProfile? @relation("FaceUser")
+  faceProfile          FaceProfile?  @relation("FaceUser")
   faceProfilesEnrolled FaceProfile[] @relation("FaceEnroller")
-  apiClientsCreated   ApiClient[]
+  apiClientsCreated    ApiClient[]
 
   @@index([managerId])
   @@index([departmentId])
@@ -143,31 +145,31 @@ model RefreshToken {
 
 /// [P1] BRD 6.5. Partial unique index "one APPROVED device per user" is in SQL.
 model Device {
-  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
-  userId      String       @map("user_id") @db.Uuid
+  companyId  String       @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
   /// Android ID / iOS identifierForVendor; sent on every request as X-Device-Id
-  deviceUid   String       @map("device_uid") @db.VarChar(128)
-  platform    Platform
-  model       String?      @db.VarChar(100)
-  osVersion   String?      @map("os_version") @db.VarChar(30)
-  appVersion  String?      @map("app_version") @db.VarChar(20)
-  pushToken   String?      @map("push_token") @db.VarChar(255)
-  isRooted    Boolean      @default(false) @map("is_rooted")
-  isEmulator  Boolean      @default(false) @map("is_emulator")
-  status      DeviceStatus @default(PENDING)
-  approvedBy  String?      @map("approved_by") @db.Uuid
-  approvedAt  DateTime?    @map("approved_at") @db.Timestamptz(6)
-  remark      String?      @db.VarChar(255)
-  lastSeenAt  DateTime?    @map("last_seen_at") @db.Timestamptz(6)
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deviceUid  String       @map("device_uid") @db.VarChar(128)
+  platform   Platform
+  model      String?      @db.VarChar(100)
+  osVersion  String?      @map("os_version") @db.VarChar(30)
+  appVersion String?      @map("app_version") @db.VarChar(20)
+  pushToken  String?      @map("push_token") @db.VarChar(255)
+  isRooted   Boolean      @default(false) @map("is_rooted")
+  isEmulator Boolean      @default(false) @map("is_emulator")
+  status     DeviceStatus @default(PENDING)
+  approvedBy String?      @map("approved_by") @db.Uuid
+  approvedAt DateTime?    @map("approved_at") @db.Timestamptz(6)
+  remark     String?      @db.VarChar(255)
+  lastSeenAt DateTime?    @map("last_seen_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user          User             @relation("DeviceOwner", fields: [userId], references: [id], onDelete: Restrict)
-  approver      User?            @relation("DeviceApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
-  refreshTokens RefreshToken[]
-  punches       Punch[]
+  user            User             @relation("DeviceOwner", fields: [userId], references: [id], onDelete: Restrict)
+  approver        User?            @relation("DeviceApprover", fields: [approvedBy], references: [id], onDelete: SetNull)
+  refreshTokens   RefreshToken[]
+  punches         Punch[]
   blockedAttempts BlockedAttempt[]
 
   @@unique([userId, deviceUid])
@@ -196,7 +198,7 @@ model UserConsent {
 /// An admin's group of their own employees (for example by team or project). Organising and filtering only.
 model UserGroup {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId   String   @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId   String   @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   company     Company  @relation(fields: [companyId], references: [id])
   ownerId     String   @map("owner_id") @db.Uuid
   owner       User     @relation("GroupOwner", fields: [ownerId], references: [id], onDelete: Cascade)

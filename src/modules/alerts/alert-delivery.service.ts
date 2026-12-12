@@ -3,7 +3,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { PushService } from '../../infra/push/push.service';
 
 /** Notification types that are also sent as a push to the person's approved phone. */
-export const PUSHED_TYPES = ['ALERT', 'LEAVE_DECIDED', 'REGULARIZATION_DECIDED', 'OVERTIME_DECIDED', 'TEAM_ABSENT', 'TRAVEL_DECIDED'];
+export const PUSHED_TYPES = ['ALERT', 'LEAVE_DECIDED', 'REGULARIZATION_DECIDED', 'OVERTIME_DECIDED', 'TEAM_ABSENT', 'TRAVEL_DECIDED', 'ISSUE_UPDATED'];
 
 /** Sends pending PUSH notifications (alerts, request decisions, the daily absence summary) every minute. */
 @Injectable()

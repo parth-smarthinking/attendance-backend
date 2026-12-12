@@ -155,6 +155,24 @@ enum ReportType {
 
 // ---- [P2] -------------------------------------------------------------------
 
+enum IssueCategory {
+  APP_PROBLEM
+  ATTENDANCE
+  LOCATION
+  DEVICE
+  OTHER
+
+  @@map("issue_category")
+}
+
+enum IssueStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+
+  @@map("issue_status")
+}
+
 enum RequestStatus {
   PENDING
   APPROVED

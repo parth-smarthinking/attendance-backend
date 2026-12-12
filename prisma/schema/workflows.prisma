@@ -7,8 +7,8 @@
 model LeaveType {
   id                          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 owning company
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
-  company   Company @relation(fields: [companyId], references: [id])
+  companyId                   String   @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
+  company                     Company  @relation(fields: [companyId], references: [id])
   /// CL, SL, EL, LWP ...
   code                        String   @db.VarChar(10)
   name                        String   @db.VarChar(60)
@@ -34,7 +34,7 @@ model LeaveType {
 model LeaveBalance {
   id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId   String   @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   userId      String   @map("user_id") @db.Uuid
   leaveTypeId String   @map("leave_type_id") @db.Uuid
   year        Int      @db.SmallInt
@@ -57,25 +57,25 @@ model LeaveBalance {
 
 /// [P2] BRD 9.2
 model LeaveRequest {
-  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
-  userId         String         @map("user_id") @db.Uuid
-  leaveTypeId    String         @map("leave_type_id") @db.Uuid
-  fromDate       DateTime       @map("from_date") @db.Date
-  toDate         DateTime       @map("to_date") @db.Date
-  isHalfDay      Boolean        @default(false) @map("is_half_day")
-  halfDayPart    HalfDayPart?   @map("half_day_part")
+  companyId      String        @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  leaveTypeId    String        @map("leave_type_id") @db.Uuid
+  fromDate       DateTime      @map("from_date") @db.Date
+  toDate         DateTime      @map("to_date") @db.Date
+  isHalfDay      Boolean       @default(false) @map("is_half_day")
+  halfDayPart    HalfDayPart?  @map("half_day_part")
   /// Excludes week-offs and holidays (computed by the API)
-  days           Decimal        @db.Decimal(5, 1)
+  days           Decimal       @db.Decimal(5, 1)
   reason         String
-  attachmentKey  String?        @map("attachment_key") @db.VarChar(255)
-  status         RequestStatus  @default(PENDING)
-  approverId     String?        @map("approver_id") @db.Uuid
-  approverRemark String?        @map("approver_remark") @db.VarChar(255)
-  decidedAt      DateTime?      @map("decided_at") @db.Timestamptz(6)
-  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  attachmentKey  String?       @map("attachment_key") @db.VarChar(255)
+  status         RequestStatus @default(PENDING)
+  approverId     String?       @map("approver_id") @db.Uuid
+  approverRemark String?       @map("approver_remark") @db.VarChar(255)
+  decidedAt      DateTime?     @map("decided_at") @db.Timestamptz(6)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user           User            @relation("LeaveRequester", fields: [userId], references: [id], onDelete: Restrict)
   leaveType      LeaveType       @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
@@ -92,7 +92,7 @@ model LeaveRequest {
 model RegularizationRequest {
   id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId         String        @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   userId            String        @map("user_id") @db.Uuid
   attendanceDate    DateTime      @map("attendance_date") @db.Date
   attendanceDayId   String?       @map("attendance_day_id") @db.Uuid
@@ -123,7 +123,7 @@ model RegularizationRequest {
 model OvertimeRequest {
   id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId       String        @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   attendanceDayId String        @unique @map("attendance_day_id") @db.Uuid
   userId          String        @map("user_id") @db.Uuid
   overtimeMinutes Int           @map("overtime_minutes")
@@ -149,7 +149,7 @@ model OvertimeRequest {
 model LocationPing {
   id              BigInt                                 @default(autoincrement())
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId       String                                 @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   userId          String                                 @map("user_id") @db.Uuid
   attendanceDayId String?                                @map("attendance_day_id") @db.Uuid
   location        Unsupported("geography(Point, 4326)")?
@@ -177,7 +177,7 @@ model LocationPing {
 model Alert {
   id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId      String        @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   alertType      AlertType     @map("alert_type")
   severity       AlertSeverity
   userId         String        @map("user_id") @db.Uuid
@@ -207,7 +207,7 @@ model Alert {
 model Notification {
   id        String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// [P3] ORG-01 copied from the user by a trigger
-  companyId String @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId String              @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   userId    String              @map("user_id") @db.Uuid
   channel   NotificationChannel @default(PUSH)
   /// e.g. SHIFT_REMINDER, MISSED_CHECKOUT, LEAVE_DECIDED, ALERT
@@ -236,12 +236,40 @@ model LocationPingLiveWindow {
   @@map("location_ping_live_windows")
 }
 
+/// "Report an issue" from the employee app: what went wrong, with the phone and app version. Their admin (or a Super
+/// Admin) works on it and marks it resolved; the employee is told.
+model IssueReport {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// copied from the user by a trigger
+  companyId   String        @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  category    IssueCategory
+  description String        @db.VarChar(2000)
+  status      IssueStatus   @default(OPEN)
+  platform    String?       @db.VarChar(20)
+  deviceModel String?       @map("device_model") @db.VarChar(120)
+  osVersion   String?       @map("os_version") @db.VarChar(40)
+  appVersion  String?       @map("app_version") @db.VarChar(40)
+  adminRemark String?       @map("admin_remark") @db.VarChar(1000)
+  handledById String?       @map("handled_by") @db.Uuid
+  resolvedAt  DateTime?     @map("resolved_at") @db.Timestamptz(6)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user      User  @relation("IssueReporter", fields: [userId], references: [id], onDelete: Cascade)
+  handledBy User? @relation("IssueHandler", fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([companyId, status, createdAt(sort: Desc)], map: "issue_reports_company_status_idx")
+  @@index([userId, createdAt(sort: Desc)], map: "issue_reports_user_idx")
+  @@map("issue_reports")
+}
+
 /// An employee asks their admin before travelling to one or more places. While an approved trip covers a day, the
 /// employee may also punch at its places.
 model TravelRequest {
   id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   /// copied from the user by a trigger
-  companyId      String        @map("company_id") @db.Uuid @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid"))
+  companyId      String        @default(dbgenerated("'00000000-0000-0000-0000-000000000001'::uuid")) @map("company_id") @db.Uuid
   userId         String        @map("user_id") @db.Uuid
   startDate      DateTime      @map("start_date") @db.Date
   endDate        DateTime      @map("end_date") @db.Date

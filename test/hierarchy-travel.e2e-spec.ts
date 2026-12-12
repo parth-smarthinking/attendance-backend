@@ -326,4 +326,40 @@ describe('Admin hierarchy, groups, travel and tracking', () => {
       expect(alert.data).toMatchObject({ off_since: expect.any(String) });
     });
   });
+  describe('reported issues', () => {
+    it('an employee reports an issue; only their admin (or a Super Admin) sees and resolves it, and the employee is told', async () => {
+      const userId = await create('reporter', 'EMPLOYEE', staff.asha.id, true);
+      await req('reporter', 'post', '/me/issues').send({ category: 'APP_PROBLEM', description: '   ' }).expect(400);
+      await req('reporter', 'post', '/me/issues').send({ category: 'NOPE', description: 'x' }).expect(400);
+      const row = (await req('reporter', 'post', '/me/issues').set('X-App-Version', '1.2.3')
+        .send({ category: 'ATTENDANCE', description: 'Check-out button does nothing', platform: 'ANDROID', device_model: 'Samsung SM-G990B2', os_version: '14' })
+        .expect(201)).body.data;
+      expect(row).toMatchObject({ status: 'OPEN', category: 'ATTENDANCE', device_model: 'Samsung SM-G990B2', platform: 'ANDROID', user: { id: userId } });
+
+      // their admin and the Super Admin are told; another admin is not
+      const told = await db.notification.findMany({ where: { type: 'ISSUE_REPORTED' }, select: { userId: true, body: true } });
+      expect(told.map((n) => n.userId).sort()).toEqual([staff.asha.id, staff.owner.id].sort());
+      expect(told[0].body).toContain('Attendance');
+      expect((await req('bala', 'get', '/issues').expect(200)).body.data).toEqual([]);
+      await req('bala', 'post', `/issues/${row.id}/status`).send({ status: 'IN_PROGRESS' }).expect(404);
+      await req('reporter', 'get', '/issues').expect(403);
+
+      expect((await req('asha', 'get', '/issues?status=OPEN').expect(200)).body.data.map((i: { id: string }) => i.id)).toEqual([row.id]);
+      expect((await req('owner', 'get', `/issues/${row.id}`).expect(200)).body.data.id).toBe(row.id);
+      await req('asha', 'post', `/issues/${row.id}/status`).send({ status: 'RESOLVED' }).expect(400); // remark needed
+      expect((await req('asha', 'post', `/issues/${row.id}/status`).send({ status: 'IN_PROGRESS' }).expect(200)).body.data)
+        .toMatchObject({ status: 'IN_PROGRESS', handled_by: { id: staff.asha.id } });
+      await req('asha', 'post', `/issues/${row.id}/status`).send({ status: 'IN_PROGRESS' }).expect(409);
+      const done = (await req('asha', 'post', `/issues/${row.id}/status`).send({ status: 'RESOLVED', remark: 'Update the app to 1.2.4' }).expect(200)).body.data;
+      expect(done).toMatchObject({ status: 'RESOLVED', admin_remark: 'Update the app to 1.2.4', resolved_at: expect.any(String) });
+
+      const updates = await db.notification.findMany({ where: { type: 'ISSUE_UPDATED', userId }, orderBy: { createdAt: 'asc' } });
+      expect(updates).toHaveLength(2);
+      expect(updates[1].body).toContain('resolved');
+      const mine = (await req('reporter', 'get', '/me/issues').expect(200)).body.data;
+      expect(mine).toHaveLength(1);
+      expect(mine[0]).toMatchObject({ status: 'RESOLVED', admin_remark: 'Update the app to 1.2.4' });
+      expect(await db.auditLog.count({ where: { entityType: 'issue_report', entityId: row.id } })).toBe(3);
+    });
+  });
 });
