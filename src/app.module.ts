@@ -25,6 +25,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
 import { GroupsModule } from './modules/groups/groups.module';
 import { TravelModule } from './modules/travel/travel.module';
+import { IssuesModule } from './modules/issues/issues.module';
 import { DevicesModule } from './modules/devices/devices.module';
 import { DevOtpModule } from './modules/dev-otp/dev-otp.controller';
 import { FilesModule } from './modules/files/files.module';
@@ -100,6 +101,7 @@ import { UsersModule } from './modules/users/users.module';
     DepartmentsModule,
     GroupsModule,
     TravelModule,
+    IssuesModule,
     ShiftsModule,
     HolidaysModule,
     SitesModule,
